@@ -1,3 +1,15 @@
+# [1.7.0](https://github.com/RouHim/funkstrom/compare/1.6.29...1.7.0) (2026-11-29)
+
+### Bug Fixes
+
+* **config:** keep stream order stable across restarts ([c999331](https://github.com/RouHim/funkstrom/commit/c999331d08dde151464b13d01dec8e143c185dab))
+* **ui:** close the critic's findings on the station page ([88a7d7b](https://github.com/RouHim/funkstrom/commit/88a7d7b9c5275634a0f015f71395278ac481e786))
+
+### Features
+
+* **ui:** rebuild the listener page as a transmitter fascia ([8bebb71](https://github.com/RouHim/funkstrom/commit/8bebb71f7260d1e55ad3bf9c3eb8e0b81708c57e))
+* **ui:** set the API docs into the fascia ([9f89e0b](https://github.com/RouHim/funkstrom/commit/9f89e0b0a44fcbb619ba280ae6d1a3805b2d44ea))
+
 ## [1.6.29](https://github.com/RouHim/funkstrom/compare/1.6.28...1.6.29) (2026-11-28)
 
 ## [1.6.28](https://github.com/RouHim/funkstrom/compare/1.6.27...1.6.28) (2026-11-28)
