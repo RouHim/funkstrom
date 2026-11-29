@@ -2,6 +2,7 @@ use crate::fanout_buffer::SharedFanoutBuffer;
 use crate::playback_director::TimelineSnapshot;
 use crate::server_swagger;
 
+use crate::format::get_mime_type_for_format;
 use futures_core::Stream;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -70,6 +71,9 @@ pub struct IcecastServer {
     public_url: Option<String>,
     port: u16,
     start_time: Instant,
+    /// Artwork presence for the track currently rendered, keyed by path so a
+    /// repeated page render does not re-read the file's tags.
+    cover_presence: Arc<Mutex<Option<(String, bool)>>>,
 }
 
 #[derive(Clone)]
@@ -153,6 +157,7 @@ impl IcecastServer {
             public_url,
             port: 0,
             start_time: Instant::now(),
+            cover_presence: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -236,6 +241,19 @@ impl IcecastServer {
                 warp::reply::with_header(favicon_bytes.clone(), "Content-Type", "image/x-icon")
             });
 
+        // The page's typeface ships inside the binary: no third-party font host,
+        // and the immutable cache header means listeners download it once.
+        let font_bytes: Vec<u8> = include_bytes!("../archivo.woff2").to_vec();
+        let font_route = warp::path("archivo.woff2".to_owned())
+            .and(warp::get())
+            .map(move || {
+                warp::reply::with_header(
+                    warp::reply::with_header(font_bytes.clone(), "Content-Type", "font/woff2"),
+                    "Cache-Control",
+                    "public, max-age=31536000, immutable",
+                )
+            });
+
         let current_route = warp::path("current".to_owned()).and(warp::get()).and_then({
             let server = Arc::clone(&server);
             move || {
@@ -269,7 +287,8 @@ impl IcecastServer {
             .or(swagger_js_route)
             .or(openapi_spec_route)
             .or(info_route)
-            .or(favicon_route);
+            .or(favicon_route)
+            .or(font_route);
         let bind_addr = "0.0.0.0";
         if let Some(ref url) = public_url {
             log::info!("Starting Funkstrom server on {}", url);
@@ -394,15 +413,7 @@ impl IcecastServer {
         let server_version = format!("{}/{}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
 
         let mut response_builder = warp::http::Response::builder()
-            .header(
-                "Content-Type",
-                match format_lower.as_str() {
-                    "aac" => "audio/aac",
-                    "ogg" => "audio/ogg",
-                    "opus" => "audio/ogg",
-                    _ => "audio/mpeg",
-                },
-            )
+            .header("Content-Type", get_mime_type_for_format(&format_lower))
             .header("Cache-Control", "no-cache, no-store")
             .header("Connection", "close")
             .header("Pragma", "no-cache")
@@ -528,10 +539,31 @@ impl IcecastServer {
         }
     }
 
+    /// Whether the track at `file_path` carries embedded artwork. Reads the
+    /// tags once per track and answers from memory afterwards.
+    fn track_has_cover(&self, file_path: &str) -> bool {
+        if file_path.is_empty() {
+            return false;
+        }
+
+        if let Ok(cache) = self.cover_presence.lock() {
+            if let Some((cached_path, has_cover)) = cache.as_ref() {
+                if cached_path == file_path {
+                    return *has_cover;
+                }
+            }
+        }
+
+        let has_cover = extract_cover_from_file(std::path::Path::new(file_path)).is_some();
+        if let Ok(mut cache) = self.cover_presence.lock() {
+            *cache = Some((file_path.to_string(), has_cover));
+        }
+        has_cover
+    }
+
     async fn handle_info_request(&self) -> Result<impl Reply, warp::Rejection> {
         let snapshot = self.timeline_rx.borrow().clone();
-        let current_track = snapshot.current_metadata.to_icy_metadata();
-        let album = &snapshot.current_metadata.album;
+        let metadata = &snapshot.current_metadata;
 
         let base_url = self
             .public_url
@@ -542,45 +574,61 @@ impl IcecastServer {
         let streams: Vec<StreamLink> = self
             .streams
             .iter()
-            .map(|stream| StreamLink {
+            .enumerate()
+            .map(|(index, stream)| StreamLink {
                 name: stream.name.clone(),
                 bitrate: stream.bitrate,
                 url: format!("{}/{}", base_url, stream.name),
+                mime: get_mime_type_for_format(&stream.format).to_string(),
+                format: stream.format.clone(),
+                listeners: stream.listeners.load(Ordering::SeqCst),
+                is_active: index == 0,
             })
             .collect();
 
         // Use the first stream for the audio player
-        let first_stream = self
-            .streams
-            .first()
+        let first = self.streams.first();
+        let first_stream = first
             .map(|s| s.name.clone())
             .unwrap_or_else(|| "stream".to_string());
-        let first_bitrate = self.streams.first().map(|s| s.bitrate).unwrap_or(128);
-        let total_listeners: usize = self
-            .streams
-            .iter()
-            .map(|s| s.listeners.load(Ordering::SeqCst))
-            .sum();
+        let first_bitrate = first.map(|s| s.bitrate).unwrap_or(128);
+        let first_mime = first
+            .map(|s| get_mime_type_for_format(&s.format))
+            .unwrap_or("audio/mpeg");
+        let total_listeners: usize = streams.iter().map(|s| s.listeners).sum();
 
         let uptime = {
-            let (h, m, _) = split_hms(self.start_time.elapsed().as_secs());
-            format!("{}h {}m", h, m)
+            let (h, m, s) = split_hms(self.start_time.elapsed().as_secs());
+            format!("{h:02}:{m:02}:{s:02}")
+        };
+
+        // The page decides between artwork and the station ident before it
+        // ships: a no-script visitor never gets a broken image for a track
+        // without embedded art. The answer is cached per track path.
+        const NO_COVER: &str =
+            "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+        let cover_src = if self.track_has_cover(&snapshot.current_metadata.file_path) {
+            "/cover.jpg".to_string()
+        } else {
+            NO_COVER.to_string()
         };
 
         let context = InfoPageContext {
             station_name: self.station_name.clone(),
-            current_track,
-            album: album.clone(),
+            track_title: metadata.title.clone(),
+            track_artist: metadata.artist.clone(),
+            album: metadata.album.clone(),
             station_description: self.station_description.clone(),
             station_genre: self.station_genre.clone(),
             bitrate: first_bitrate,
             public_url: base_url.clone(),
             streams,
             first_stream,
-            cover_url: format!("{}/cover.jpg", base_url),
+            first_mime: first_mime.to_string(),
             version: VERSION.to_string(),
             listeners: total_listeners,
             uptime,
+            cover_src,
         };
 
         const TEMPLATE_STR: &str = include_str!("../templates/info.html");

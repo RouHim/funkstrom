@@ -146,10 +146,13 @@ Some smart speakers can play custom internet radio URLs through their apps.
 
 Open `http://your-server:8284/` in a browser to see:
 
-- **Station Information**: Your station name, description, and genre
-- **Now Playing**: The current track with artist and album info
-- **Available Streams**: Links to all your configured streams with their quality levels
-- **Built-in Player**: Play directly in your browser
+- **Station plate**: station name, genre, and description
+- **Now Playing**: current track title, artist, and album, with the track's embedded artwork; when a track carries none, the station's emitter mark stands in
+- **Player**: play/pause, volume, and keyboard control (Space toggles playback)
+- **Bands**: one row per configured stream with bitrate, format, live listener count, encoder state or buffer size, the copyable stream URL, and a key that re-tunes the player
+- **Meters**: air time since the server started and the current listener count
+
+Everything on the page is read from the server's own endpoints; it polls `/status` and `/current` every eight seconds and stops polling while the tab is hidden.
 
 ### Monitoring
 

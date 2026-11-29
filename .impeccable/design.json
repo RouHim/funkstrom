@@ -1,0 +1,680 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-29T06:47:32Z",
+  "title": "Design System: Funkstrom",
+  "extensions": {
+    "colorMeta": {
+      "amber": {
+        "role": "primary",
+        "displayName": "Signal Amber",
+        "canonical": "#ffb020",
+        "usage": "Lit state: on-air lamp, pressed transport key, active band, meter fill, fader fill, monitor frame, focus ring, selection, caret.",
+        "oklch": "oklch(81.3% 0.1650 75.0)",
+        "tonalRamp": [
+          "oklch(15% 0.0474 75.0)",
+          "oklch(27% 0.0606 75.0)",
+          "oklch(38% 0.0806 75.0)",
+          "oklch(50% 0.1059 75.0)",
+          "oklch(62% 0.1288 75.0)",
+          "oklch(74% 0.1558 75.0)",
+          "oklch(85% 0.1260 75.0)",
+          "oklch(95% 0.0406 75.0)"
+        ]
+      },
+      "amber-deep": {
+        "role": "primary",
+        "displayName": "Signal Pressed",
+        "canonical": "#b26e06",
+        "usage": "The amber's mechanical shadow: receiving frame, pressed/active borders, lit segment bezel, hover underline.",
+        "oklch": "oklch(59.8% 0.1302 67.5)",
+        "tonalRamp": [
+          "oklch(15% 0.0498 67.5)",
+          "oklch(27% 0.0639 67.5)",
+          "oklch(38% 0.0846 67.5)",
+          "oklch(50% 0.1095 67.5)",
+          "oklch(62% 0.1284 67.5)",
+          "oklch(74% 0.1147 67.5)",
+          "oklch(85% 0.1001 67.5)",
+          "oklch(95% 0.0345 67.5)"
+        ]
+      },
+      "alarm": {
+        "role": "primary",
+        "displayName": "Alarm",
+        "canonical": "#ff6a4d",
+        "usage": "Audio error text only. Never decorative.",
+        "oklch": "oklch(70.6% 0.1877 32.9)",
+        "tonalRamp": [
+          "oklch(15% 0.0752 32.9)",
+          "oklch(27% 0.1062 32.9)",
+          "oklch(38% 0.1294 32.9)",
+          "oklch(50% 0.1533 32.9)",
+          "oklch(62% 0.1751 32.9)",
+          "oklch(74% 0.1574 32.9)",
+          "oklch(85% 0.0818 32.9)",
+          "oklch(95% 0.0249 32.9)"
+        ]
+      },
+      "lamp-off": {
+        "role": "neutral",
+        "displayName": "Lamp Socket",
+        "canonical": "#3a4038",
+        "usage": "Unlit body of every lamp (rail on-air lamp, key lamps). A lamp at rest is never a dimmed amber.",
+        "oklch": "oklch(36.3% 0.0157 137.8)",
+        "tonalRamp": [
+          "oklch(15% 0.0127 137.8)",
+          "oklch(27% 0.0145 137.8)",
+          "oklch(38% 0.0155 137.8)",
+          "oklch(50% 0.0139 137.8)",
+          "oklch(62% 0.0120 137.8)",
+          "oklch(74% 0.0099 137.8)",
+          "oklch(85% 0.0079 137.8)",
+          "oklch(95% 0.0061 137.8)"
+        ]
+      },
+      "lamp-bezel": {
+        "role": "neutral",
+        "displayName": "Lamp Bezel",
+        "canonical": "#0a0c0a",
+        "usage": "The 1px inset ring inside a lit lamp or lit key lamp, so amber cannot bleed into the rail.",
+        "oklch": "oklch(15.1% 0.0054 145.3)",
+        "tonalRamp": [
+          "oklch(15% 0.0054 145.3)",
+          "oklch(27% 0.0048 145.3)",
+          "oklch(38% 0.0042 145.3)",
+          "oklch(50% 0.0036 145.3)",
+          "oklch(62% 0.0028 145.3)",
+          "oklch(74% 0.0021 145.3)",
+          "oklch(85% 0.0014 145.3)",
+          "oklch(95% 0.0007 145.3)"
+        ]
+      },
+      "bevel": {
+        "role": "neutral",
+        "displayName": "Key Bevel",
+        "canonical": "#10130f",
+        "usage": "The 2px bottom bevel on the transport key and every band key.",
+        "oklch": "oklch(18.2% 0.0093 137.9)",
+        "tonalRamp": [
+          "oklch(15% 0.0091 137.9)",
+          "oklch(27% 0.0087 137.9)",
+          "oklch(38% 0.0077 137.9)",
+          "oklch(50% 0.0065 137.9)",
+          "oklch(62% 0.0052 137.9)",
+          "oklch(74% 0.0039 137.9)",
+          "oklch(85% 0.0027 137.9)",
+          "oklch(95% 0.0016 137.9)"
+        ]
+      },
+      "bevel-press": {
+        "role": "neutral",
+        "displayName": "Bevel Pressed",
+        "canonical": "#7d4d04",
+        "usage": "That same bevel while the transport key holds its amber fill; a pressed key keeps its edge.",
+        "oklch": "oklch(46.5% 0.0999 68.5)",
+        "tonalRamp": [
+          "oklch(15% 0.0501 68.5)",
+          "oklch(27% 0.0629 68.5)",
+          "oklch(38% 0.0851 68.5)",
+          "oklch(50% 0.0975 68.5)",
+          "oklch(62% 0.0866 68.5)",
+          "oklch(74% 0.0743 68.5)",
+          "oklch(85% 0.0622 68.5)",
+          "oklch(95% 0.0352 68.5)"
+        ]
+      },
+      "slot": {
+        "role": "neutral",
+        "displayName": "Meter Slot",
+        "canonical": "#343a34",
+        "usage": "The empty listener-meter segment: a punched slot, not a grey bar.",
+        "oklch": "oklch(34.1% 0.0131 145.3)",
+        "tonalRamp": [
+          "oklch(15% 0.0109 145.3)",
+          "oklch(27% 0.0124 145.3)",
+          "oklch(38% 0.0128 145.3)",
+          "oklch(50% 0.0113 145.3)",
+          "oklch(62% 0.0097 145.3)",
+          "oklch(74% 0.0080 145.3)",
+          "oklch(85% 0.0063 145.3)",
+          "oklch(95% 0.0047 145.3)"
+        ]
+      },
+      "ident-ink": {
+        "role": "neutral",
+        "displayName": "Ident Ink",
+        "canonical": "#767d72",
+        "usage": "The emitter ident's linework in the no-artwork fallback. Decoration only; never text, so not held to body-text contrast.",
+        "oklch": "oklch(58.0% 0.0185 133.9)",
+        "tonalRamp": [
+          "oklch(15% 0.0106 133.9)",
+          "oklch(27% 0.0130 133.9)",
+          "oklch(38% 0.0152 133.9)",
+          "oklch(50% 0.0173 133.9)",
+          "oklch(62% 0.0180 133.9)",
+          "oklch(74% 0.0160 133.9)",
+          "oklch(85% 0.0139 133.9)",
+          "oklch(95% 0.0118 133.9)"
+        ]
+      },
+      "veil": {
+        "role": "neutral",
+        "displayName": "Bezel Veil",
+        "canonical": "rgb(0 0 0 / 0.24)",
+        "usage": "Translucent backing inside the On Air bezel, so the rail tone shows through. The only transparency token.",
+        "oklch": null,
+        "tonalRamp": [
+          "oklch(15% 0.0000 89.9 / 0.24)",
+          "oklch(27% 0.0000 89.9 / 0.24)",
+          "oklch(38% 0.0000 89.9 / 0.24)",
+          "oklch(50% 0.0000 89.9 / 0.24)",
+          "oklch(62% 0.0000 89.9 / 0.24)",
+          "oklch(74% 0.0000 89.9 / 0.24)",
+          "oklch(85% 0.0000 89.9 / 0.24)",
+          "oklch(95% 0.0000 89.9 / 0.24)"
+        ]
+      },
+      "ground": {
+        "role": "neutral",
+        "displayName": "Graphite Ground",
+        "canonical": "#161917",
+        "usage": "Page behind the fascia, scrollbar track, theme-color.",
+        "oklch": "oklch(20.9% 0.0060 156.7)",
+        "tonalRamp": [
+          "oklch(15% 0.0058 156.7)",
+          "oklch(27% 0.0058 156.7)",
+          "oklch(38% 0.0051 156.7)",
+          "oklch(50% 0.0044 156.7)",
+          "oklch(62% 0.0036 156.7)",
+          "oklch(74% 0.0027 156.7)",
+          "oklch(85% 0.0019 156.7)",
+          "oklch(95% 0.0012 156.7)"
+        ]
+      },
+      "panel": {
+        "role": "neutral",
+        "displayName": "Fascia Panel",
+        "canonical": "#1b1f1c",
+        "usage": "The unit itself; the plate every bay is cut into.",
+        "oklch": "oklch(23.4% 0.0082 153.3)",
+        "tonalRamp": [
+          "oklch(15% 0.0077 153.3)",
+          "oklch(27% 0.0080 153.3)",
+          "oklch(38% 0.0072 153.3)",
+          "oklch(50% 0.0062 153.3)",
+          "oklch(62% 0.0051 153.3)",
+          "oklch(74% 0.0040 153.3)",
+          "oklch(85% 0.0029 153.3)",
+          "oklch(95% 0.0019 153.3)"
+        ]
+      },
+      "rail": {
+        "role": "neutral",
+        "displayName": "Rail Strip",
+        "canonical": "#222723",
+        "usage": "Raised strips: masthead rail, bay header, key faces, band key faces.",
+        "oklch": "oklch(26.6% 0.0103 151.4)",
+        "tonalRamp": [
+          "oklch(15% 0.0093 151.4)",
+          "oklch(27% 0.0102 151.4)",
+          "oklch(38% 0.0093 151.4)",
+          "oklch(50% 0.0081 151.4)",
+          "oklch(62% 0.0068 151.4)",
+          "oklch(74% 0.0054 151.4)",
+          "oklch(85% 0.0040 151.4)",
+          "oklch(95% 0.0028 151.4)"
+        ]
+      },
+      "well": {
+        "role": "neutral",
+        "displayName": "Monitor Well",
+        "canonical": "#0e1110",
+        "usage": "Recessed picture well, odometer window, text colour on amber fills.",
+        "oklch": "oklch(17.4% 0.0052 173.7)",
+        "tonalRamp": [
+          "oklch(15% 0.0051 173.7)",
+          "oklch(27% 0.0048 173.7)",
+          "oklch(38% 0.0043 173.7)",
+          "oklch(50% 0.0036 173.7)",
+          "oklch(62% 0.0029 173.7)",
+          "oklch(74% 0.0022 173.7)",
+          "oklch(85% 0.0015 173.7)",
+          "oklch(95% 0.0008 173.7)"
+        ]
+      },
+      "groove": {
+        "role": "neutral",
+        "displayName": "Machined Groove",
+        "canonical": "#0c0f0d",
+        "usage": "Bay separators, bay seams, tuned-line rule, key bevel base.",
+        "oklch": "oklch(16.4% 0.0064 156.5)",
+        "tonalRamp": [
+          "oklch(15% 0.0063 156.5)",
+          "oklch(27% 0.0058 156.5)",
+          "oklch(38% 0.0051 156.5)",
+          "oklch(50% 0.0043 156.5)",
+          "oklch(62% 0.0035 156.5)",
+          "oklch(74% 0.0026 156.5)",
+          "oklch(85% 0.0017 156.5)",
+          "oklch(95% 0.0009 156.5)"
+        ]
+      },
+      "edge": {
+        "role": "neutral",
+        "displayName": "Hairline Edge",
+        "canonical": "#2e342f",
+        "usage": "Fascia outer edge, band row separators, inner bezel of well and odometer.",
+        "oklch": "oklch(31.7% 0.0120 150.3)",
+        "tonalRamp": [
+          "oklch(15% 0.0103 150.3)",
+          "oklch(27% 0.0116 150.3)",
+          "oklch(38% 0.0115 150.3)",
+          "oklch(50% 0.0101 150.3)",
+          "oklch(62% 0.0086 150.3)",
+          "oklch(74% 0.0070 150.3)",
+          "oklch(85% 0.0055 150.3)",
+          "oklch(95% 0.0040 150.3)"
+        ]
+      },
+      "edge-high": {
+        "role": "neutral",
+        "displayName": "Raised Edge",
+        "canonical": "#3d453e",
+        "usage": "Key border at rest, scrollbar thumb, model-line dot.",
+        "oklch": "oklch(38.1% 0.0157 148.9)",
+        "tonalRamp": [
+          "oklch(15% 0.0125 148.9)",
+          "oklch(27% 0.0143 148.9)",
+          "oklch(38% 0.0157 148.9)",
+          "oklch(50% 0.0142 148.9)",
+          "oklch(62% 0.0123 148.9)",
+          "oklch(74% 0.0103 148.9)",
+          "oklch(85% 0.0083 148.9)",
+          "oklch(95% 0.0064 148.9)"
+        ]
+      },
+      "bone": {
+        "role": "neutral",
+        "displayName": "Bone",
+        "canonical": "#e9e5d9",
+        "usage": "Primary engraving: titles, values, key legends.",
+        "oklch": "oklch(92.2% 0.0166 91.6)",
+        "tonalRamp": [
+          "oklch(15% 0.0027 91.6)",
+          "oklch(27% 0.0052 91.6)",
+          "oklch(38% 0.0073 91.6)",
+          "oklch(50% 0.0097 91.6)",
+          "oklch(62% 0.0119 91.6)",
+          "oklch(74% 0.0140 91.6)",
+          "oklch(85% 0.0157 91.6)",
+          "oklch(95% 0.0163 91.6)"
+        ]
+      },
+      "bone-dim": {
+        "role": "neutral",
+        "displayName": "Dim Bone",
+        "canonical": "#a2a79a",
+        "usage": "Field legends and secondary metadata, band URLs, footer links.",
+        "oklch": "oklch(72.1% 0.0193 124.1)",
+        "tonalRamp": [
+          "oklch(15% 0.0079 124.1)",
+          "oklch(27% 0.0106 124.1)",
+          "oklch(38% 0.0130 124.1)",
+          "oklch(50% 0.0154 124.1)",
+          "oklch(62% 0.0177 124.1)",
+          "oklch(74% 0.0190 124.1)",
+          "oklch(85% 0.0172 124.1)",
+          "oklch(95% 0.0153 124.1)"
+        ]
+      },
+      "bone-faint": {
+        "role": "neutral",
+        "displayName": "Faint Bone",
+        "canonical": "#8d9386",
+        "usage": "Tertiary micro-legends, fader scale, footer machine text; 4.6:1 on panel, 5.1:1 on ground.",
+        "oklch": "oklch(65.4% 0.0201 127.3)",
+        "tonalRamp": [
+          "oklch(15% 0.0098 127.3)",
+          "oklch(27% 0.0126 127.3)",
+          "oklch(38% 0.0150 127.3)",
+          "oklch(50% 0.0175 127.3)",
+          "oklch(62% 0.0196 127.3)",
+          "oklch(74% 0.0188 127.3)",
+          "oklch(85% 0.0166 127.3)",
+          "oklch(95% 0.0145 127.3)"
+        ]
+      },
+      "sheen": {
+        "role": "neutral",
+        "displayName": "Top Sheen",
+        "canonical": "rgb(255 255 255 / 0.035)",
+        "usage": "1px catch-light on the upper edge of a raised strip and below a groove.",
+        "oklch": null,
+        "tonalRamp": [
+          "oklch(15% 0.0000 89.9 / 0.035)",
+          "oklch(27% 0.0000 89.9 / 0.035)",
+          "oklch(38% 0.0000 89.9 / 0.035)",
+          "oklch(50% 0.0000 89.9 / 0.035)",
+          "oklch(62% 0.0000 89.9 / 0.035)",
+          "oklch(74% 0.0000 89.9 / 0.035)",
+          "oklch(85% 0.0000 89.9 / 0.035)",
+          "oklch(95% 0.0000 89.9 / 0.035)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "The track title in the readout bay; the only type above 1rem, capped at 26ch."
+      },
+      "display-long": {
+        "displayName": "Display Long",
+        "purpose": "Script-applied when a title exceeds 32 characters, so long copy steps down a ramp step."
+      },
+      "display-compact": {
+        "displayName": "Display Compact",
+        "purpose": "One step, two uses: the phone title at <=420px (with the Display's -0.025em tracking) and the empty-readout 'Awaiting track' placeholder (0.01em, faint bone)."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Station name, band names, rail values."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Artist/album line, station description, no-JS hint. Measured at 58-62ch, never wider."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Silkscreen field legends at 0.18em, uppercase."
+      },
+      "micro": {
+        "displayName": "Micro",
+        "purpose": "Band table column heads, codec tags, fader scale ticks at 0.5625rem."
+      },
+      "legend-key": {
+        "displayName": "Legend Key",
+        "purpose": "The transport key word Play/Pause at 0.2em."
+      },
+      "measure": {
+        "displayName": "Measure",
+        "purpose": "Air-time odometer digits; tabular numerals so the seconds do not jitter."
+      },
+      "url": {
+        "displayName": "URL Mono",
+        "purpose": "Stream URLs and the footer build line. The only use of the system mono."
+      }
+    },
+    "shadows": [
+      {
+        "name": "well-recess",
+        "value": "inset 0 0 0 1px var(--edge), inset 0 3px 16px rgb(0 0 0 / 0.65)",
+        "purpose": "The monitor well: machined rim plus carved depth."
+      },
+      {
+        "name": "window-recess",
+        "value": "inset 0 1px 3px rgb(0 0 0 / 0.65), inset 0 0 0 1px var(--edge)",
+        "purpose": "The odometer window, tighter than the well because it is a small gauge."
+      },
+      {
+        "name": "top-sheen",
+        "value": "inset 0 1px 0 var(--sheen)",
+        "purpose": "Light on the upper edge of a raised strip (rail, bay header, key face, tuned line, footer)."
+      },
+      {
+        "name": "under-groove-sheen",
+        "value": "0 1px 0 var(--sheen)",
+        "purpose": "Catch-light below a groove, so the separator reads as a cut rather than a drawn line."
+      },
+      {
+        "name": "seam-sheen",
+        "value": "inset -1px 0 0 var(--sheen)",
+        "purpose": "The monitor bay's side of the bay seam (mirrored inset 1px 0 0 on the readout side)."
+      },
+      {
+        "name": "lamp-bezel-rest",
+        "value": "inset 0 0 0 1px rgb(0 0 0 / 0.5)",
+        "purpose": "Rest bezel ring on an unlit lamp, over the var(--lamp-off) socket."
+      },
+      {
+        "name": "lamp-bezel",
+        "value": "inset 0 0 0 1px var(--lamp-bezel)",
+        "purpose": "Bezel of a lit lamp; the unlit lamp body is var(--lamp-off), never a dimmed amber. No glow, no halo."
+      },
+      {
+        "name": "segment-bezel",
+        "value": "inset 0 0 0 1px var(--slot)",
+        "purpose": "An empty listener-meter segment reads as a punched slot, not a grey bar."
+      },
+      {
+        "name": "segment-bezel-lit",
+        "value": "inset 0 0 0 1px var(--amber-deep)",
+        "purpose": "Bezel of a lit listener segment."
+      },
+      {
+        "name": "key-bevel",
+        "value": "border-bottom: 2px solid var(--bevel)",
+        "purpose": "The physical bottom edge of the transport key and the band keys; collapses to 1px with a 1px downward shift when pressed. Under the amber fill it is var(--bevel-press)."
+      }
+    ],
+    "motion": [
+      {
+        "name": "emit",
+        "value": "emit 3.2s cubic-bezier(0.16, 1, 0.3, 1) infinite",
+        "purpose": "The one authored moment: the ident's arcs travel stroke-dashoffset 212 to 0 while opacity runs 0 -> 1 (14%) -> 0.85 (70%) -> 0. Only while the stream is received; the outer arc is delayed 0.5s."
+      },
+      {
+        "name": "roll",
+        "value": "roll 260ms cubic-bezier(0.16, 1, 0.3, 1)",
+        "purpose": "The air-time odometer rolls translateY(38%)/opacity .35 -> 0/1 only when a minute turns."
+      },
+      {
+        "name": "state-fade",
+        "value": "0.18s ease-out",
+        "purpose": "Background and border transitions on keys, band keys, copy keys, footer links and band URLs."
+      },
+      {
+        "name": "frame-fade",
+        "value": "0.25s ease-out",
+        "purpose": "The monitor frame's border-color when the stream starts or stops; also the meter segment fill."
+      },
+      {
+        "name": "key-press",
+        "value": "transform 0.09s ease-out",
+        "purpose": "The 1px downward push of a pressed key."
+      },
+      {
+        "name": "reduced-motion",
+        "value": "animation: none; transition: none",
+        "purpose": "prefers-reduced-motion disables the arc pulse, the odometer roll, every listed transition and the key's press transform."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "band-stack",
+        "value": "900px",
+        "purpose": "Band column head hidden; rows wrap; URL takes a full row; copy key shrinks to its text. The per-row 'listening' unit appears only below this width."
+      },
+      {
+        "name": "phone",
+        "value": "720px",
+        "purpose": "--pad 16px; listener meter keeps its segments at a 2x9px pitch with the last four hidden (:nth-child(n+9)); station description moves to its own full-width engraved line (flex 1 1 100%) while the plate's second dot stays hidden; stage collapses to one column with the monitor square at min(100%, 46vh)."
+      },
+      {
+        "name": "compact",
+        "value": "420px",
+        "purpose": "Wordmark tracking 0.16em; listeners legend hidden; title switches to the --fs-display-compact step (clamp(1.5rem, 7.4vw, 2rem)); the well's 'No artwork' plate hidden."
+      }
+    ],
+    "browserSurfaces": {
+      "selection": "::selection { background: var(--amber); color: var(--well); }",
+      "caret": "caret-color: var(--amber);",
+      "scrollbar": "10px, thumb var(--edge) with a 2px var(--ground) border and 0 radius, hover var(--edge-hi), track var(--ground); Firefox scrollbar-color var(--edge-hi) var(--ground), thin.",
+      "focusRing": "outline: 2px solid var(--amber); outline-offset: 2px; (fader offsets to 6px)",
+      "linkUnderline": "No text-decoration. Links carry border-bottom: 1px solid var(--edge-hi) with 1px bottom padding; hover turns the border var(--amber-deep) and the text var(--bone) or var(--amber).",
+      "numerals": "font-variant-numeric: tabular-nums on the odometer, listener counts, bitrates, buffer sizes, volume value and fader scale."
+    },
+    "components": [
+      {
+        "name": "Masthead Rail",
+        "kind": "nav",
+        "description": "The unit's top edge: emitter mark, wordmark, on-air lamp in a var(--veil)-backed bezel, air-time odometer and the listener meter (segments tighten to 2x9px and cap at eight on a phone).",
+        "html": "<header class=\"ds-rail\"><div class=\"ds-brand\"><svg width=\"30\" height=\"26\" viewBox=\"0 0 40 34\" fill=\"none\" aria-hidden=\"true\"><g stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M14 9 A6 6 0 0 1 26 9\" stroke-width=\"1.5\"/><path d=\"M10.5 9 A9.5 9.5 0 0 1 29.5 9\" stroke-width=\"1.5\"/><circle cx=\"20\" cy=\"9\" r=\"1.7\" fill=\"currentColor\" stroke=\"none\"/><path d=\"M17.9 31.5 L19.55 12.2 M22.1 31.5 L20.45 12.2\" stroke-width=\"1.2\"/><path d=\"M16.5 31.5 H23.5\" stroke-width=\"1.4\"/><path d=\"M17.9 26.6 H22.1 M18.5 21.6 H21.5 M19.1 17 H20.9\" stroke-width=\"1\"/></g></svg><span class=\"ds-brand-word\">Funkstrom</span></div><div class=\"ds-rail-air\"><span class=\"ds-lamp\"></span><span class=\"ds-air-label\">On Air</span></div><div class=\"ds-rail-readout\"><div class=\"ds-gauge\"><span class=\"ds-label\">Air time</span><span class=\"ds-counter\">00:41:07</span></div><div class=\"ds-gauge\"><span class=\"ds-label\">Listeners</span><span class=\"ds-segments\"><i class=\"ds-seg is-on\"></i><i class=\"ds-seg is-on\"></i><i class=\"ds-seg\"></i></span><span class=\"ds-rail-value\">2 <span class=\"ds-unit\">listening</span></span></div></div></header>",
+        "css": ".ds-rail{display:flex;align-items:center;gap:22px;padding:13px 24px;background:var(--rail,#222723);box-shadow:inset 0 1px 0 var(--sheen,rgb(255 255 255 / 0.035));flex-wrap:wrap;color:var(--bone,#e9e5d9);font-family:'Archivo',ui-sans-serif,system-ui,sans-serif}.ds-brand{display:flex;align-items:center;gap:11px;color:var(--bone,#e9e5d9)}.ds-brand-word{font-size:.9375rem;font-weight:700;letter-spacing:.22em;text-transform:uppercase;line-height:1}.ds-rail-air{display:flex;align-items:center;gap:8px;padding:5px 9px 5px 8px;border:1px solid var(--edge-hi,#3d453e);background:var(--veil,rgb(0 0 0 / 0.24))}.ds-air-label{font-size:.6875rem;font-weight:600;letter-spacing:.18em;text-transform:uppercase;color:var(--bone,#e9e5d9)}.ds-lamp{width:7px;height:7px;border-radius:50%;background:var(--lamp-off,#3a4038);background:var(--amber,#ffb020);box-shadow:inset 0 0 0 1px var(--lamp-bezel,#0a0c0a);flex:none}.ds-rail-readout{display:flex;align-items:center;gap:24px;margin-left:auto;padding-left:24px;border-left:1px solid var(--edge,#2e342f)}.ds-gauge{display:flex;align-items:center;gap:9px}.ds-label{font-size:.6875rem;font-weight:600;letter-spacing:.18em;text-transform:uppercase;color:var(--bone-dim,#a2a79a);white-space:nowrap}.ds-counter{display:inline-block;font-size:1rem;font-weight:600;font-variant-numeric:tabular-nums;letter-spacing:.02em;line-height:1;padding:4px 7px 3px;background:var(--well,#0e1110);box-shadow:inset 0 1px 3px rgb(0 0 0 / 0.65),inset 0 0 0 1px var(--edge,#2e342f)}.ds-segments{display:inline-flex;gap:2px;align-items:center}.ds-seg{width:3px;height:10px;box-shadow:inset 0 0 0 1px var(--slot,#343a34)}.ds-seg.is-on{background:var(--amber,#ffb020);box-shadow:inset 0 0 0 1px var(--amber-deep,#b26e06)}.ds-rail-value{font-size:.875rem;font-weight:600;font-variant-numeric:tabular-nums;line-height:1}.ds-unit{font-size:.6875rem;font-weight:400;letter-spacing:.1em;text-transform:uppercase;color:var(--bone-faint,#8d9386)}@media (max-width:720px){.ds-seg{width:2px;height:9px}.ds-segments .ds-seg:nth-child(n+9){display:none}}"
+      },
+      {
+        "name": "Transport Key",
+        "kind": "button",
+        "refersTo": "transport-key",
+        "description": "Rectangular bevelled key, amber while the stream runs. The only primary control on the page.",
+        "html": "<button type=\"button\" class=\"ds-key\" aria-pressed=\"false\"><span class=\"ds-key-lamp\" aria-hidden=\"true\"></span><span class=\"ds-key-legend\">Play</span></button>",
+        "css": ".ds-key{display:inline-flex;align-items:center;gap:10px;padding:13px 22px 11px;min-width:136px;min-height:50px;background:var(--rail,#222723);color:var(--bone,#e9e5d9);border:1px solid var(--edge-hi,#3d453e);border-bottom:2px solid var(--bevel,#10130f);border-radius:3px;cursor:pointer;box-shadow:inset 0 1px 0 var(--sheen,rgb(255 255 255 / 0.035));transition:background .18s ease-out,border-color .18s ease-out,transform .09s ease-out;font:inherit}.ds-key:hover{border-color:var(--bone-faint,#8d9386)}.ds-key:active{transform:translateY(1px);border-bottom-width:1px}.ds-key:focus-visible{outline:2px solid var(--amber,#ffb020);outline-offset:2px}.ds-key-lamp{width:7px;height:7px;border-radius:50%;background:var(--lamp-off,#3a4038);box-shadow:inset 0 0 0 1px rgb(0 0 0 / 0.5);flex:none}.ds-key-legend{font-size:.8125rem;font-weight:700;letter-spacing:.2em;text-transform:uppercase}.ds-key[aria-pressed=\"true\"]{background:var(--amber,#ffb020);border-color:var(--amber-deep,#b26e06);border-bottom-color:var(--bevel-press,#7d4d04)}.ds-key[aria-pressed=\"true\"] .ds-key-legend{color:var(--well,#0e1110)}.ds-key[aria-pressed=\"true\"] .ds-key-lamp{background:var(--well,#0e1110);box-shadow:none}"
+      },
+      {
+        "name": "Band Key",
+        "kind": "chip",
+        "refersTo": "band-key",
+        "description": "One stream per key: lamp, band name, codec tag. The active band is amber-outlined on a 9% amber wash.",
+        "html": "<button type=\"button\" class=\"ds-band-key\"><span class=\"ds-key-lamp\" aria-hidden=\"true\"></span><span class=\"ds-band-name\">320 mp3</span><span class=\"ds-band-codec\">MP3</span></button>",
+        "css": ".ds-band-key{display:flex;align-items:center;gap:9px;width:100%;padding:8px 11px;background:var(--rail,#222723);border:1px solid var(--edge-hi,#3d453e);border-bottom:2px solid var(--bevel,#10130f);border-radius:3px;cursor:pointer;text-align:left;transition:background .18s ease-out,border-color .18s ease-out;font:inherit;color:var(--bone,#e9e5d9)}.ds-band-key:hover{border-color:var(--bone-faint,#8d9386)}.ds-band-key:focus-visible{outline:2px solid var(--amber,#ffb020);outline-offset:2px}.ds-band-key .ds-key-lamp{width:7px;height:7px;border-radius:50%;background:var(--lamp-off,#3a4038);box-shadow:inset 0 0 0 1px rgb(0 0 0 / 0.5);flex:none}.ds-band-name{font-size:.8125rem;font-weight:600;letter-spacing:.04em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1 1 auto;min-width:0}.ds-band-codec{font-size:.5625rem;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:var(--bone-faint,#8d9386);flex:none}.ds-band-key.active{border-color:var(--amber-deep,#b26e06);border-bottom-color:var(--amber-deep,#b26e06);background:rgb(255 176 32 / 0.09)}.ds-band-key.active .ds-band-name{color:var(--amber,#ffb020)}.ds-band-key.active .ds-key-lamp{background:var(--amber,#ffb020);box-shadow:inset 0 0 0 1px var(--lamp-bezel,#0a0c0a)}"
+      },
+      {
+        "name": "Monitor Well",
+        "kind": "card",
+        "refersTo": "monitor-well",
+        "description": "Square recessed artwork well; the linework ident in --ident-ink is its no-artwork state, and the frame goes amber-deep while receiving.",
+        "html": "<figure class=\"ds-well is-playing\"><div class=\"ds-well-fallback\" aria-hidden=\"true\"><svg viewBox=\"0 0 40 34\" fill=\"none\"><g stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\".62\"><path d=\"M14 9 A6 6 0 0 1 26 9\"/><path d=\"M10.5 9 A9.5 9.5 0 0 1 29.5 9\"/><circle cx=\"20\" cy=\"9\" r=\"1.7\" fill=\"currentColor\" stroke=\"none\"/><path d=\"M17.9 31.5 L19.55 12.2 M22.1 31.5 L20.45 12.2\"/><path d=\"M16.5 31.5 H23.5\"/><path d=\"M17.9 26.6 H22.1 M18.5 21.6 H21.5 M19.1 17 H20.9\"/></g></svg><span class=\"ds-well-plate\">No artwork</span></div></figure>",
+        "css": ".ds-well{position:relative;margin:0;width:100%;aspect-ratio:1/1;background:var(--well,#0e1110);box-shadow:inset 0 0 0 1px var(--edge,#2e342f),inset 0 3px 16px rgb(0 0 0 / 0.65);overflow:hidden}.ds-well::after{content:\"\";position:absolute;inset:0;z-index:2;pointer-events:none;border:1px solid transparent;transition:border-color .25s ease-out}.ds-well.is-playing::after{border-color:var(--amber-deep,#b26e06)}.ds-well-fallback{position:absolute;inset:0;display:grid;place-items:center;color:var(--ident-ink,#767d72)}.ds-well-fallback svg{width:76%;height:auto;overflow:visible}.ds-well-plate{position:absolute;left:10px;bottom:8px;font-size:.6875rem;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:var(--bone-faint,#8d9386)}"
+      },
+      {
+        "name": "Odometer Window",
+        "kind": "custom",
+        "refersTo": "odometer",
+        "description": "The air-time readout in its carved window; rolls 260ms when a minute turns.",
+        "html": "<span class=\"ds-counter\">00:41:07</span>",
+        "css": ".ds-counter{display:inline-block;font-family:'Archivo',ui-sans-serif,system-ui,sans-serif;font-size:1rem;font-weight:600;font-variant-numeric:tabular-nums;letter-spacing:.02em;color:var(--bone,#e9e5d9);line-height:1;padding:4px 7px 3px;background:var(--well,#0e1110);box-shadow:inset 0 1px 3px rgb(0 0 0 / 0.65),inset 0 0 0 1px var(--edge,#2e342f)}.ds-counter.is-roll{animation:ds-roll 260ms cubic-bezier(.16,1,.3,1)}@keyframes ds-roll{0%{transform:translateY(38%);opacity:.35}100%{transform:translateY(0);opacity:1}}@media (prefers-reduced-motion: reduce){.ds-counter.is-roll{animation:none}}"
+      },
+      {
+        "name": "Copy Key",
+        "kind": "button",
+        "refersTo": "copy-key",
+        "description": "Outlined key in the band row's last column; turns amber with the word Copied for two seconds.",
+        "html": "<button type=\"button\" class=\"ds-copy\">Copy</button>",
+        "css": ".ds-copy{width:84px;padding:8px 0 7px;background:transparent;border:1px solid var(--edge-hi,#3d453e);border-radius:3px;font-family:inherit;font-size:.6875rem;font-weight:600;letter-spacing:.16em;text-transform:uppercase;color:var(--bone-dim,#a2a79a);cursor:pointer;transition:color .18s ease-out,border-color .18s ease-out}.ds-copy:hover{color:var(--bone,#e9e5d9);border-color:var(--bone-faint,#8d9386)}.ds-copy:focus-visible{outline:2px solid var(--amber,#ffb020);outline-offset:2px}.ds-copy.copied{color:var(--amber,#ffb020);border-color:var(--amber-deep,#b26e06)}"
+      },
+      {
+        "name": "Stream URL Link",
+        "kind": "nav",
+        "description": "Mono URL with a 1px underline border instead of text-decoration; the underline turns amber-deep on hover.",
+        "html": "<a class=\"ds-band-url\" href=\"/stream.mp3\">/stream.mp3</a>",
+        "css": ".ds-band-url{font-family:ui-monospace,'SFMono-Regular',Menlo,Consolas,monospace;font-size:.75rem;color:var(--bone-dim,#a2a79a);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-decoration:none;border-bottom:1px solid var(--edge-hi,#3d453e);padding-bottom:1px;transition:color .18s ease-out,border-color .18s ease-out}.ds-band-url:hover{color:var(--bone,#e9e5d9);border-bottom-color:var(--amber-deep,#b26e06)}.ds-band-url:focus-visible{outline:2px solid var(--amber,#ffb020);outline-offset:2px}"
+      },
+      {
+        "name": "Volume Fader",
+        "kind": "input",
+        "description": "Native range re-skinned: 4px track filled amber to the value, 9x20px bone thumb, three-tick scale underneath.",
+        "html": "<div class=\"ds-fader\"><div class=\"ds-fader-head\"><label class=\"ds-label\" for=\"ds-vol\">Volume</label><span class=\"ds-fader-value\">80</span></div><input class=\"ds-fader-input\" id=\"ds-vol\" type=\"range\" min=\"0\" max=\"100\" value=\"80\" style=\"--fill:80%\"><div class=\"ds-fader-scale\" aria-hidden=\"true\"><span>0</span><span>50</span><span>100</span></div></div>",
+        "css": ".ds-fader{display:flex;flex-direction:column;gap:5px;min-width:172px;flex:1 1 172px;max-width:268px}.ds-fader-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px}.ds-fader-value{font-size:.8125rem;font-weight:600;font-variant-numeric:tabular-nums;color:var(--bone-dim,#a2a79a)}.ds-fader-input{-webkit-appearance:none;appearance:none;width:100%;height:32px;margin:0;background:transparent;cursor:pointer;--fill:80%}.ds-fader-input::-webkit-slider-runnable-track{height:4px;background:linear-gradient(to right,var(--amber,#ffb020) var(--fill),var(--edge,#2e342f) var(--fill));box-shadow:inset 0 0 0 1px rgb(0 0 0 / 0.4)}.ds-fader-input::-moz-range-track{height:4px;background:var(--edge,#2e342f)}.ds-fader-input::-moz-range-progress{height:4px;background:var(--amber,#ffb020)}.ds-fader-input::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:9px;height:20px;margin-top:-8px;background:var(--bone,#e9e5d9);border:1px solid #0c0f0d;border-radius:1px}.ds-fader-input::-moz-range-thumb{width:9px;height:20px;background:var(--bone,#e9e5d9);border:1px solid #0c0f0d;border-radius:1px}.ds-fader-input:focus-visible{outline:2px solid var(--amber,#ffb020);outline-offset:6px}.ds-fader-scale{display:flex;justify-content:space-between;font-size:.5625rem;letter-spacing:.12em;color:var(--bone-faint,#8d9386);font-variant-numeric:tabular-nums}"
+      },
+      {
+        "name": "Band Row",
+        "kind": "custom",
+        "description": "One measured row per stream: key, rate, listeners, buffer, URL, copy. Separated by a 1px hairline, never carded.",
+        "html": "<div class=\"ds-band\"><div class=\"ds-band-col\"><button type=\"button\" class=\"ds-band-key active\"><span class=\"ds-key-lamp\" aria-hidden=\"true\"></span><span class=\"ds-band-name\">320 mp3</span><span class=\"ds-band-codec\">MP3</span></button></div><span class=\"ds-band-value\">320 <span class=\"ds-unit\">kbps</span></span><span class=\"ds-band-value\">2 <span class=\"ds-unit\">listening</span></span><span class=\"ds-band-value\">128 KB</span><a class=\"ds-band-url\" href=\"/stream.mp3\">/stream.mp3</a><button type=\"button\" class=\"ds-copy\">Copy</button></div>",
+        "css": ".ds-band{display:flex;align-items:center;gap:16px;padding:11px 24px;border-bottom:1px solid var(--edge,#2e342f);background:var(--panel,#1b1f1c);font-family:'Archivo',ui-sans-serif,system-ui,sans-serif}.ds-band-col{flex:0 0 190px;min-width:0}.ds-band-value{font-size:.875rem;font-weight:600;font-variant-numeric:tabular-nums;color:var(--bone,#e9e5d9)}.ds-band-value .ds-unit{font-size:.6875rem;font-weight:400;letter-spacing:.1em;text-transform:uppercase;color:var(--bone-faint,#8d9386)}.ds-band-value[data-state=\"idle\"]{font-size:.6875rem;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:var(--bone-faint,#8d9386)}"
+      }
+    ]
+  },
+  "narrative": {
+    "northStar": "The Transmitter Front Panel",
+    "overview": "The listener page is a machined fascia, not a web page. One plate of anodised graphite-green is divided into bays by 1px grooves, and every word on it is engraved rather than printed: uppercase Archivo at 0.16–0.22em tracking, bone on graphite. Nothing floats, nothing is carded, nothing is glass. The single exception to the quiet is deliberate — while the stream is being received the monitor well's frame carries amber, the transport key holds its amber fill, and the emitter's arcs breathe outward from the ident. That is the page's entire vocabulary of emphasis, and it is reserved for the fact that music is playing.\n\nDensity is instrument-like: a rail of gauges at the top (lamp, odometer, listener segments), a thin model line, then the dominant move — a square recessed monitor beside the readout at up to 3.75rem — then a band table with real columns and real measurements. Spacing is tight inside a bay and generated by grooves between bays, so the eye reads one continuous machine rather than a stack of sections. The palette is chosen for a dim room at night on a phone: ground and panel differ by almost nothing, and the rail and the well carry the tonal steps instead.\n\nThe world rejects the internet-radio category default outright: no album-art hero over a dark gradient, no floating glass player bar, no rounded cards, no shadows cast onto a page. Depth is carved inward (inset bezels, recessed wells) or never claimed at all.",
+    "keyCharacteristics": [
+      "Anodised graphite-green fascia; bone silkscreen; exactly one amber signal.",
+      "Bays separated by 1px grooves with a 1px sheen beneath; no cards, no gutters, no floating panels.",
+      "Engraved uppercase legends at 0.16–0.22em; tabular numerals everywhere a number moves.",
+      "One authored motion — the emitter arc pulse — plus a 260ms odometer roll.",
+      "Rectangular bevelled keys on a 3px radius; pills and round buttons do not exist.",
+      "Browser surfaces (selection, caret, scrollbar, focus ring, link underline) themed from the palette."
+    ],
+    "rules": [
+      {
+        "name": "The One Lamp Rule",
+        "body": "Amber is state, not style. It may appear only where something is genuinely live or focused; two amber elements competing in one viewport means one of them is decoration and must go. The page never uses amber for a heading, an icon, a card edge, or emphasis in prose.",
+        "section": "colors"
+      },
+      {
+        "name": "The Engraved Wood Rule",
+        "body": "There are three text colours and no fourth: bone for what you read first, dim for what labels it, faint for what is machinery. Nothing is pure white and nothing is grey-blue; every step is tinted from the same warm graphite.",
+        "section": "colors"
+      },
+      {
+        "name": "The Token Layer Rule",
+        "body": "Every colour the page paints with — including the mechanical shades a listener never names (`--lamp-off`, `--lamp-bezel`, `--bevel`, `--bevel-press`, `--slot`, `--ident-ink`, `--veil`) — is a `:root` custom property. No colour literal lives in a rule body; the sole exception is the `theme-color` meta tag, which cannot reference a custom property. Translucency is a token too: if a surface needs to let the rail show through, it takes `--veil`, not a new `rgba()`.",
+        "section": "colors"
+      },
+      {
+        "name": "The Engraved Legend Rule",
+        "body": "A legend is a field name, not a headline: uppercase, 600, 0.16–0.22em tracking, never larger than 0.9375rem, always in the same visual row as the value it names or in a rail strip above a whole bay. A legend never introduces a paragraph and never sits above a heading as an eyebrow.",
+        "section": "typography"
+      },
+      {
+        "name": "The Two Faces Rule",
+        "body": "Archivo for everything a listener reads; the system mono only for URLs and the build line. No second display face, no icon font, no glyph standing in for a drawn mark.",
+        "section": "typography"
+      },
+      {
+        "name": "The Step-Down Rule",
+        "body": "Copy never overflows its gauge: the title steps down one ramp step past 32 characters, the station description ellipsises on one line, and band URLs ellipsise rather than wrap. Nothing on this panel scrolls sideways.",
+        "section": "typography"
+      },
+      {
+        "name": "The Groove Rule",
+        "body": "Bays are separated by a 1px `--groove` line with a 1px sheen below it, never by a gap, a gutter, or a card edge. Every band in the fascia is full-bleed; the page has no floating panels and no rounded containers.",
+        "section": "layout"
+      },
+      {
+        "name": "The Square Monitor Rule",
+        "body": "The well is always 1:1 and always recessed. It never becomes a wide banner, a circle, or a background image; below 720px it is capped by viewport height (46vh) rather than by width, so the readout above the fold survives.",
+        "section": "layout"
+      },
+      {
+        "name": "The Bezel Rule",
+        "body": "Declare depth once: a recess gets inset shadows, a raised strip gets one sheen line, everything else gets a 1px hairline. Never a border plus a soft outer shadow on the same element.",
+        "section": "elevation"
+      },
+      {
+        "name": "The No Halo Rule",
+        "body": "No coloured glow, no `box-shadow` bloom, no gradient behind a lit element. A lamp is a 7px dot in a bezel; the amber it turns is the whole signal.",
+        "section": "elevation"
+      },
+      {
+        "name": "The Bevel Rule",
+        "body": "Every control is a rectangle with a 3px radius and a 2px bottom border. Pressing collapses the border to 1px and moves the key down 1px. No pills, no fully rounded buttons, no 12px card radii.",
+        "section": "shapes"
+      },
+      {
+        "name": "The Hairline Rule",
+        "body": "1px is the only border weight a surface may have; 2px exists solely as a key's bevel.",
+        "section": "shapes"
+      }
+    ],
+    "dos": [
+      "Do separate bays with a 1px `--groove` line and a 1px sheen beneath it; keep every band full-bleed.",
+      "Do give every field a silkscreen legend in the same row as its value, uppercase at 0.16–0.22em, no larger than 0.9375rem.",
+      "Do keep amber for live or focused state only, and check that only one amber claim competes in a viewport.",
+      "Do use `font-variant-numeric: tabular-nums` on every count, rate, duration, and buffer size.",
+      "Do build controls as 3px-radius rectangles with a 2px bottom bevel that collapses on press.",
+      "Do state machine conditions in words (`Awaiting track`, `Buffering`, `Idle`, `Offline`) instead of showing a blank or a stale value.",
+      "Do take every colour from the `:root` token layer, including mechanical shades and the `--veil` translucency; the only colour literal allowed outside it is the unmatchable `theme-color` meta.",
+      "Do theme selection, caret, scrollbar, focus ring, link underline, and tabular numerals from the palette in any new surface."
+    ],
+    "donts": [
+      "Don't add cards, floating panels, glass, blur, or any outer `box-shadow`; depth is inset or absent.",
+      "Don't use amber for headings, icons, prose emphasis, or as a background wash larger than a pressed key.",
+      "Don't add a coloured glow, halo, or gradient bloom behind a lamp, key, or well.",
+      "Don't introduce a second typeface, an icon font, an emoji, or a Unicode glyph standing in for the drawn mark.",
+      "Don't use pills, fully rounded buttons, or corners above 3px on controls.",
+      "Don't put a coloured `border-left` accent on a row, band, or callout; state is carried by the key's border and lamp.",
+      "Don't use gradient text, or mono type for anything other than URLs and build facts."
+    ]
+  }
+}

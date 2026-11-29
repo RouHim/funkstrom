@@ -24,7 +24,8 @@ pub(crate) struct StreamStatus {
 // Template context structures
 pub(crate) struct InfoPageContext {
     pub(crate) station_name: String,
-    pub(crate) current_track: String,
+    pub(crate) track_title: String,
+    pub(crate) track_artist: String,
     pub(crate) album: String,
     pub(crate) station_description: String,
     pub(crate) station_genre: String,
@@ -32,25 +33,32 @@ pub(crate) struct InfoPageContext {
     pub(crate) public_url: String,
     pub(crate) streams: Vec<StreamLink>,
     pub(crate) first_stream: String,
-    pub(crate) cover_url: String,
+    pub(crate) first_mime: String,
     pub(crate) version: String,
     pub(crate) listeners: usize,
     pub(crate) uptime: String,
+    /// `/cover.jpg` when the current track carries artwork, otherwise a 1x1
+    /// transparent pixel, so the page never requests an image that does not exist.
+    pub(crate) cover_src: String,
 }
 
-#[derive(Serialize)]
 pub(crate) struct StreamLink {
     pub(crate) name: String,
     pub(crate) bitrate: u32,
     pub(crate) url: String,
+    pub(crate) mime: String,
+    pub(crate) format: String,
+    pub(crate) listeners: usize,
+    pub(crate) is_active: bool,
 }
 
 /// Extract cover art from an audio file's embedded tags.
 /// Returns (image_bytes, mime_type) if the file has embedded cover art.
 pub(crate) fn extract_cover_from_file(path: &std::path::Path) -> Option<(Vec<u8>, String)> {
     let tag = audiotags::Tag::new().read_from_path(path).ok()?;
-    let album = tag.album()?;
-    let cover = album.cover?;
+    // `Tag::album()` builds an `Album` from the album *title*, so it is None for
+    // any file without a TALB tag even when the picture is present.
+    let cover = tag.album_cover()?;
     let mime: &'static str = cover.mime_type.into();
     Some((cover.data.to_vec(), mime.to_string()))
 }
@@ -121,11 +129,18 @@ pub(crate) fn render_info_page(ctx: &InfoPageContext, template: &str) -> String 
 
         let mut replacement = String::new();
         for stream in &ctx.streams {
+            let active_class = if stream.is_active { " active" } else { "" };
+            let aria_pressed = if stream.is_active { "true" } else { "false" };
             replacement.push_str(
                 &inner
                     .replace("{{ stream.name }}", &stream.name)
                     .replace("{{ stream.bitrate }}", &stream.bitrate.to_string())
-                    .replace("{{ stream.url }}", &stream.url),
+                    .replace("{{ stream.url }}", &stream.url)
+                    .replace("{{ stream.mime }}", &stream.mime)
+                    .replace("{{ stream.format }}", &stream.format)
+                    .replace("{{ stream.listeners }}", &stream.listeners.to_string())
+                    .replace("{{ stream.active_class }}", active_class)
+                    .replace("{{ stream.aria_pressed }}", aria_pressed),
             );
         }
 
@@ -135,16 +150,18 @@ pub(crate) fn render_info_page(ctx: &InfoPageContext, template: &str) -> String 
 
     html.replace("{{ station_name }}", &ctx.station_name)
         .replace("{{ first_stream }}", &ctx.first_stream)
+        .replace("{{ first_mime }}", &ctx.first_mime)
         .replace("{{ station_genre }}", &ctx.station_genre)
         .replace("{{ station_description }}", &ctx.station_description)
-        .replace("{{ current_track }}", &ctx.current_track)
+        .replace("{{ track_title }}", &ctx.track_title)
+        .replace("{{ track_artist }}", &ctx.track_artist)
         .replace("{{ album }}", &ctx.album)
         .replace("{{ bitrate }}", &ctx.bitrate.to_string())
         .replace("{{ public_url }}", &ctx.public_url)
-        .replace("{{ cover_url }}", &ctx.cover_url)
         .replace("{{ version }}", &ctx.version)
         .replace("{{ listeners }}", &ctx.listeners.to_string())
         .replace("{{ uptime }}", &ctx.uptime)
+        .replace("{{ cover_src }}", &ctx.cover_src)
 }
 
 #[cfg(test)]
@@ -450,8 +467,7 @@ mod tests {
             data: jpeg_data.to_vec(),
         };
         tag.add_frame(Frame::with_content("APIC", Content::Picture(picture)));
-        // audiotags requires a TALB frame for album() to return Some
-        tag.set_album("Test Album");
+        // No TALB frame: cover art must not depend on the album title existing.
 
         let mut mp3_bytes = Vec::new();
         tag.write_to(&mut mp3_bytes, id3::Version::Id3v23)
@@ -508,7 +524,8 @@ mod tests {
     fn info_page_context_with_streams(streams: Vec<StreamLink>) -> InfoPageContext {
         InfoPageContext {
             station_name: "Funkstrom FM".to_string(),
-            current_track: "Artist - Track".to_string(),
+            track_title: "Track".to_string(),
+            track_artist: "Artist".to_string(),
             album: "The Album".to_string(),
             station_description: "A radio station".to_string(),
             station_genre: "Electronic".to_string(),
@@ -516,26 +533,32 @@ mod tests {
             public_url: "https://radio.example.com".to_string(),
             streams,
             first_stream: "/stream".to_string(),
-            cover_url: "https://radio.example.com/cover.jpg".to_string(),
+            first_mime: "audio/mpeg".to_string(),
             version: "1.2.3".to_string(),
             listeners: 42,
-            uptime: "1h 2m".to_string(),
+            uptime: "01:02:03".to_string(),
+            cover_src: "/cover.jpg".to_string(),
+        }
+    }
+
+    #[cfg(test)]
+    fn stream_link(name: &str, bitrate: u32, url: &str) -> StreamLink {
+        StreamLink {
+            name: name.to_string(),
+            bitrate,
+            url: url.to_string(),
+            mime: "audio/mpeg".to_string(),
+            format: "mp3".to_string(),
+            listeners: 0,
+            is_active: false,
         }
     }
 
     #[test]
     fn given_template_with_loop_when_two_streams_then_body_repeated_per_stream() {
         let ctx = info_page_context_with_streams(vec![
-            StreamLink {
-                name: "lo".to_string(),
-                bitrate: 128,
-                url: "/low".to_string(),
-            },
-            StreamLink {
-                name: "hi".to_string(),
-                bitrate: 320,
-                url: "/high".to_string(),
-            },
+            stream_link("lo", 128, "/low"),
+            stream_link("hi", 320, "/high"),
         ]);
         let template = "A{% for stream in streams %}({{ stream.name }}|{{ stream.bitrate }}|{{ stream.url }}){% endfor %}B";
 
@@ -556,11 +579,11 @@ mod tests {
 
     #[test]
     fn given_stream_placeholders_in_loop_when_single_stream_then_all_substituted() {
-        let ctx = info_page_context_with_streams(vec![StreamLink {
-            name: "main".to_string(),
-            bitrate: 256,
-            url: "https://radio.example.com/main".to_string(),
-        }]);
+        let ctx = info_page_context_with_streams(vec![stream_link(
+            "main",
+            256,
+            "https://radio.example.com/main",
+        )]);
         let template =
             "{% for stream in streams %}<a href=\"{{ stream.url }}\">{{ stream.name }} {{ stream.bitrate }}</a>{% endfor %}";
 
@@ -573,19 +596,37 @@ mod tests {
     }
 
     #[test]
-    fn given_scalar_placeholders_when_rendering_then_each_substituted_with_context_value() {
-        let ctx = info_page_context_with_streams(Vec::new());
-        let template =
-            "{{ station_name }}|{{ first_stream }}|{{ station_genre }}|{{ station_description }}\
-                        |{{ current_track }}|{{ album }}|{{ bitrate }}|{{ public_url }}|{{ cover_url }}\
-                        |{{ version }}|{{ listeners }}|{{ uptime }}";
+    fn given_stream_mime_and_active_flag_when_rendering_then_state_expressed_as_class_and_aria() {
+        let mut active = stream_link("hi", 320, "/high");
+        active.mime = "audio/ogg".to_string();
+        active.format = "ogg".to_string();
+        active.listeners = 7;
+        active.is_active = true;
+        let ctx = info_page_context_with_streams(vec![stream_link("lo", 128, "/low"), active]);
+        let template = "{% for stream in streams %}[{{ stream.mime }}|{{ stream.format }}|{{ stream.listeners }}|{{ stream.active_class }}|{{ stream.aria_pressed }}]{% endfor %}";
 
         let rendered = render_info_page(&ctx, template);
 
         assert_eq!(
             rendered,
-            "Funkstrom FM|/stream|Electronic|A radio station|Artist - Track|The Album|320|https://radio.example.com\
-             |https://radio.example.com/cover.jpg|1.2.3|42|1h 2m"
+            "[audio/mpeg|mp3|0||false][audio/ogg|ogg|7| active|true]"
+        );
+    }
+
+    #[test]
+    fn given_scalar_placeholders_when_rendering_then_each_substituted_with_context_value() {
+        let ctx = info_page_context_with_streams(Vec::new());
+        let template =
+            "{{ station_name }}|{{ first_stream }}|{{ first_mime }}|{{ station_genre }}|{{ station_description }}\
+                        |{{ track_artist }}|{{ track_title }}|{{ album }}|{{ bitrate }}|{{ public_url }}\
+                        |{{ version }}|{{ listeners }}|{{ uptime }}|{{ cover_src }}";
+
+        let rendered = render_info_page(&ctx, template);
+
+        assert_eq!(
+            rendered,
+            "Funkstrom FM|/stream|audio/mpeg|Electronic|A radio station|Artist|Track|The Album|320\
+             |https://radio.example.com|1.2.3|42|01:02:03|/cover.jpg"
         );
     }
 }

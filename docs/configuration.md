@@ -97,7 +97,7 @@ accessible on this port. The server always binds to `0.0.0.0` (all interfaces).
 
 The public-facing base URL clients use to reach the server. This is used for:
 - Album art URLs in ICY metadata (`StreamUrl` field)
-- Stream and cover art links on the info page
+- Stream links on the info page
 - Stream URLs in startup logs
 
 If not set, album art and stream URLs will not be accessible to external clients, and a warning will be logged.
@@ -786,7 +786,7 @@ curl http://localhost:8284/current | jq .
 
 **URL:** `GET /`
 
-Returns an HTML page with station information and links to all available streams.
+Returns the listener page: the current track with its embedded artwork, the transport, and one row per configured stream. It is a single document served from the binary, with inline styles and scripts and no third-party requests.
 
 **Example:**
 
@@ -794,6 +794,10 @@ Returns an HTML page with station information and links to all available streams
 # Open in browser
 xdg-open http://localhost:8284/
 ```
+
+**URL:** `GET /archivo.woff2`
+
+The page's typeface (Archivo, SIL Open Font License), embedded in the binary and served with an immutable cache header so it is fetched once per browser.
 
 ### API Documentation
 

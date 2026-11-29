@@ -3,791 +3,1476 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#161917">
+  <meta name="description" content="{{ station_description }}">
   <title>{{ station_name }} / Funkstrom</title>
   <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="preload" href="/archivo.woff2" as="font" type="font/woff2" crossorigin>
   <style>
+    /* ── Tokens: an anodised panel, bone silkscreen, one amber signal ── */
     :root {
-      --bg-deep: #0c1821;
-      --bg-mid: #101d28;
-      --bg-surface: #162836;
-      --bg-elevated: #1c3040;
-      --cyan: #0891b2;
-      --teal: #14b8a6;
-      --cyan-light: #67e8f9;
-      --text-primary: #e2f4f6;
-      --text-secondary: rgba(207,250,254,0.65);
-      --text-muted: rgba(207,250,254,0.40);
-      --border: rgba(207,250,254,0.08);
-      --border-strong: rgba(207,250,254,0.14);
-      --radius-sm: 4px;
-      --radius-md: 8px;
-      --radius-lg: 12px;
+      color-scheme: dark;
+      --ground: #161917;
+      --panel: #1b1f1c;
+      --rail: #222723;
+      --well: #0e1110;
+      --groove: #0c0f0d;
+      --edge: #2e342f;
+      --edge-hi: #3d453e;
+      --bone: #e9e5d9;
+      --bone-dim: #a2a79a;
+      /* Legible at the 9–11px sizes the silkscreen legends use: 4.6:1 on the
+         panel, 5.1:1 on the ground. */
+      --bone-faint: #8d9386;
+      --amber: #ffb020;
+      --amber-deep: #b26e06;
+      --alarm: #ff6a4d;
+      /* Mechanical shades: lamp sockets, key bevels, meter slots, ident ink. */
+      --lamp-off: #3a4038;
+      --lamp-bezel: #0a0c0a;
+      --bevel: #10130f;
+      --bevel-press: #7d4d04;
+      --slot: #343a34;
+      --ident-ink: #767d72;
+      --veil: rgb(0 0 0 / 0.24);
+      /* Display step for the phone title and the empty-readout placeholder. */
+      --fs-display-compact: clamp(1.5rem, 7.4vw, 2rem);
+      --sans: 'Archivo', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+      --mono: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+      --pad: 24px;
+      --label-size: 0.6875rem;
+      --sheen: rgb(255 255 255 / 0.035);
     }
 
-    *, *::before, *::after {
-      box-sizing: border-box;
-      margin: 0;
-      padding: 0;
+    @font-face {
+      font-family: 'Archivo';
+      src: url('/archivo.woff2') format('woff2');
+      font-weight: 400 700;
+      font-style: normal;
+      font-display: swap;
     }
+
+    *, *::before, *::after { box-sizing: border-box; }
 
     html {
       font-size: 16px;
       -webkit-font-smoothing: antialiased;
       -moz-osx-font-smoothing: grayscale;
+      scrollbar-color: var(--edge-hi) var(--ground);
+      scrollbar-width: thin;
     }
 
     body {
-      font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-      background: var(--bg-deep);
-      color: var(--text-primary);
+      margin: 0;
+      background: var(--ground);
+      color: var(--bone);
+      font-family: var(--sans);
+      font-size: 1rem;
       line-height: 1.5;
       min-height: 100dvh;
-      padding-bottom: 100px;
+      caret-color: var(--amber);
     }
 
-    a {
-      color: var(--cyan);
-      text-decoration: none;
+    ::selection { background: var(--amber); color: var(--well); }
+    ::-webkit-scrollbar { width: 10px; height: 10px; }
+    ::-webkit-scrollbar-track { background: var(--ground); }
+    ::-webkit-scrollbar-thumb {
+      background: var(--edge);
+      border: 2px solid var(--ground);
+      border-radius: 0;
     }
-    a:hover {
-      color: var(--cyan-light);
+    ::-webkit-scrollbar-thumb:hover { background: var(--edge-hi); }
+
+    a { color: var(--bone-dim); text-decoration: none; }
+    a:hover { color: var(--amber); }
+
+    button { font: inherit; color: inherit; }
+
+    :focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
+
+    .sr-only {
+      position: absolute;
+      width: 1px; height: 1px;
+      margin: -1px; padding: 0;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+      border: 0;
     }
 
-    /* ── Layout ── */
-    .page {
-      max-width: 720px;
+    /* Silkscreen field legends. */
+    .label {
+      font-size: var(--label-size);
+      font-weight: 600;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: var(--bone-dim);
+      white-space: nowrap;
+    }
+
+    .num { font-variant-numeric: tabular-nums; }
+
+    /* ── The unit: bays separated by machined grooves ── */
+    .fascia {
+      max-width: 1120px;
       margin: 0 auto;
-      padding: 32px 20px 16px;
-    }
-
-    /* ── Player Bar (bottom, always visible, glass surface) ── */
-    .player-bar {
-      position: fixed;
-      bottom: 0;
-      left: 0;
-      right: 0;
-      z-index: 100;
-      display: flex;
-      align-items: center;
-      gap: 14px;
-      padding: 10px 20px;
-      min-height: 84px;
-      background: rgb(12 24 33 / 0.82);
-      backdrop-filter: blur(18px) saturate(140%);
-      -webkit-backdrop-filter: blur(18px) saturate(140%);
-      border-top: 1px solid rgb(8 145 178 / 0.18);
-      box-shadow: 0 -1px 0 rgb(207 250 254 / 0.04), 0 -8px 32px rgb(0 0 0 / 0.3);
-    }
-
-    .player-cover {
-      width: 56px;
-      height: 56px;
-      border-radius: var(--radius-md);
-      object-fit: cover;
-      flex-shrink: 0;
-      background: var(--bg-surface);
-      box-shadow: 0 2px 12px rgb(0 0 0 / 0.3);
-    }
-
-    .player-info {
-      flex: 1;
-      min-width: 0;
+      background: var(--panel);
+      border-left: 1px solid var(--edge);
+      border-right: 1px solid var(--edge);
       display: flex;
       flex-direction: column;
-      gap: 2px;
     }
 
-    .player-track {
-      font-size: 0.9rem;
+    .grooved {
+      border-bottom: 1px solid var(--groove);
+      box-shadow: 0 1px 0 var(--sheen);
+    }
+
+    /* ── Masthead rail ── */
+    .rail {
+      display: flex;
+      align-items: center;
+      gap: 22px;
+      padding: 13px var(--pad);
+      background: var(--rail);
+      box-shadow: inset 0 1px 0 var(--sheen);
+      flex-wrap: wrap;
+    }
+
+    .brand { display: flex; align-items: center; gap: 11px; }
+
+    .brand-word {
+      font-size: 0.9375rem;
+      font-weight: 700;
+      letter-spacing: 0.22em;
+      text-transform: uppercase;
+      color: var(--bone);
+      line-height: 1;
+    }
+
+    .rail-air {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 5px 9px 5px 8px;
+      border: 1px solid var(--edge-hi);
+      background: var(--veil);
+    }
+
+    .air-label {
+      font-size: var(--label-size);
       font-weight: 600;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      color: var(--text-primary);
-      line-height: 1.25;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: var(--bone-dim);
     }
 
-    .player-track .live-dot {
+    .lamp {
+      width: 7px; height: 7px;
+      border-radius: 50%;
+      background: var(--lamp-off);
+      box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.5);
+      flex: none;
+    }
+    /* A lamp reads as lit from its own colour and bezel; no chromatic halo. */
+    .lamp[data-state="on"], .lamp.is-on {
+      background: var(--amber);
+      box-shadow: inset 0 0 0 1px var(--lamp-bezel);
+    }
+    .lamp[data-state="on"] + .air-label { color: var(--bone); }
+
+    .rail-spacer { flex: 1 1 0; min-width: 0; }
+
+    .rail-readout {
+      display: flex;
+      align-items: center;
+      gap: 24px;
+      flex-wrap: wrap;
+      padding-left: 24px;
+      border-left: 1px solid var(--edge);
+    }
+
+    .gauge { display: flex; align-items: center; gap: 9px; }
+
+    .counter {
       display: inline-block;
-      width: 7px;
-      height: 7px;
-      border-radius: 50%;
-      background: var(--cyan);
-      margin-right: 8px;
-      vertical-align: middle;
-      position: relative;
-      top: -1px;
-      animation: pulse 2s ease-in-out infinite;
-      box-shadow: 0 0 6px rgb(8 145 178 / 0.5);
+      font-size: 1rem;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: 0.02em;
+      color: var(--bone);
+      line-height: 1;
+      padding: 4px 7px 3px;
+      background: var(--well);
+      box-shadow:
+        inset 0 1px 3px rgb(0 0 0 / 0.65),
+        inset 0 0 0 1px var(--edge);
+    }
+    .counter.is-roll { animation: roll 260ms cubic-bezier(0.16, 1, 0.3, 1); }
+
+    @keyframes roll {
+      0% { transform: translateY(38%); opacity: 0.35; }
+      100% { transform: translateY(0); opacity: 1; }
     }
 
-    @keyframes pulse {
-      0%, 100% { opacity: 1; box-shadow: 0 0 6px rgb(8 145 178 / 0.5); }
-      50% { opacity: 0.35; box-shadow: 0 0 2px rgb(8 145 178 / 0.15); }
+    .segments { display: inline-flex; gap: 2px; align-items: center; }
+
+    .seg {
+      width: 3px; height: 10px;
+      box-shadow: inset 0 0 0 1px var(--slot);
+      transition: background 0.25s ease-out, box-shadow 0.25s ease-out;
+    }
+    .seg.is-on {
+      background: var(--amber);
+      box-shadow: inset 0 0 0 1px var(--amber-deep);
     }
 
-    .player-meta {
-      font-size: 0.7rem;
-      color: var(--text-muted);
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
+    .rail-value {
+      font-size: 0.875rem;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      color: var(--bone);
+      line-height: 1;
+    }
+
+    .unit {
+      font-size: var(--label-size);
+      font-weight: 400;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--bone-faint);
+    }
+
+    /* ── Model line: station name, genre, description ── */
+    .plate {
       display: flex;
-      align-items: center;
-      gap: 6px;
-    }
-
-    .player-meta-sep {
-      color: var(--border-strong);
-    }
-
-    .player-stats {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      font-size: 0.68rem;
-      color: var(--text-muted);
-    }
-
-    .player-listeners {
-      color: var(--text-muted);
-    }
-
-    .player-bitrate {
-      padding: 1px 6px;
-      border: 1px solid var(--border-strong);
-      border-radius: var(--radius-sm);
-      font-family: ui-monospace, 'Cascadia Code', 'Source Code Pro', Menlo, Consolas, monospace;
-      font-size: 0.62rem;
-      color: var(--text-muted);
-      background: rgb(207 250 254 / 0.03);
-    }
-
-    .audio-error {
-      color: #f87171;
-      font-size: 0.65rem;
-      margin-top: 2px;
-      display: none;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-    .audio-error.visible {
-      display: block;
-    }
-
-    /* ── Controls Cluster ── */
-    .player-controls {
-      display: flex;
-      align-items: center;
+      align-items: baseline;
       gap: 10px;
-      flex-shrink: 0;
+      padding: 10px var(--pad);
+      flex-wrap: wrap;
+      row-gap: 4px;
     }
 
-    .play-btn {
-      width: 44px;
-      height: 44px;
-      border-radius: 50%;
-      border: 1px solid rgb(207 250 254 / 0.14);
-      background: rgb(207 250 254 / 0.06);
-      color: var(--text-primary);
-      cursor: pointer;
+    .plate-name {
+      font-size: 0.875rem;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      color: var(--bone);
+    }
+
+    .plate-dot {
+      width: 3px; height: 3px;
+      background: var(--edge-hi);
+      align-self: center;
+      flex: none;
+    }
+
+    .plate-genre {
+      font-size: var(--label-size);
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--bone-dim);
+    }
+
+    .plate-desc {
+      font-size: 0.8125rem;
+      color: var(--bone-dim);
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      max-width: 58ch;
+    }
+
+    /* ── Stage: monitor bay + readout bay ── */
+    .stage {
+      display: grid;
+      grid-template-columns: clamp(140px, 32vw, 360px) minmax(0, 1fr);
+      align-items: stretch;
+    }
+
+    .bay-well {
+      padding: clamp(14px, 2.2vw, 26px);
       display: flex;
       align-items: center;
       justify-content: center;
-      flex-shrink: 0;
-      transition: background 0.2s, border-color 0.2s, transform 0.15s;
-      padding: 0;
-    }
-    .play-btn:hover {
-      background: var(--cyan);
-      border-color: var(--cyan);
-      color: var(--bg-deep);
-      transform: scale(1.05);
-    }
-    .play-btn:active {
-      transform: scale(0.96);
-    }
-    .play-btn svg {
-      width: 18px;
-      height: 18px;
-      fill: currentColor;
+      border-right: 1px solid var(--groove);
+      box-shadow: inset -1px 0 0 var(--sheen);
     }
 
-    .volume-wrap {
-      display: flex;
-      align-items: center;
-      gap: 5px;
-      flex-shrink: 0;
+    .well {
+      position: relative;
+      margin: 0;
+      width: 100%;
+      aspect-ratio: 1 / 1;
+      background: var(--well);
+      box-shadow:
+        inset 0 0 0 1px var(--edge),
+        inset 0 3px 16px rgb(0 0 0 / 0.65);
+      overflow: hidden;
     }
 
-    .volume-icon {
-      width: 15px;
-      height: 15px;
-      color: var(--text-muted);
-      flex-shrink: 0;
+    .well-art {
+      position: relative;
+      z-index: 1;
+      display: block;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
     }
 
-    .volume-slider {
-      -webkit-appearance: none;
-      appearance: none;
-      width: 68px;
-      height: 3px;
-      border-radius: 3px;
-      background: var(--border-strong);
-      outline: none;
-      cursor: pointer;
-    }
-    .volume-slider::-webkit-slider-thumb {
-      -webkit-appearance: none;
-      appearance: none;
-      width: 11px;
-      height: 11px;
-      border-radius: 50%;
-      background: var(--cyan);
-      cursor: pointer;
-      box-shadow: 0 0 6px rgb(8 145 178 / 0.3);
-      transition: transform 0.15s;
-    }
-    .volume-slider::-webkit-slider-thumb:hover {
-      transform: scale(1.2);
-    }
-    .volume-slider::-moz-range-thumb {
-      width: 11px;
-      height: 11px;
-      border-radius: 50%;
-      background: var(--cyan);
-      cursor: pointer;
-      border: none;
+    /* The ident and its caption sit under the artwork, so they are the visible
+       state whenever /cover.jpg has nothing (works with or without scripts). */
+    .well-fallback {
+      position: absolute;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      color: var(--ident-ink);
     }
 
-    .player-stream-label {
-      font-size: 0.72rem;
-      color: var(--text-muted);
+    .well-fallback svg { width: 76%; height: auto; overflow: visible; }
+    .well-fallback .stroke { stroke-width: 0.62; }
+
+    /* The monitor frame carries the live signal while the stream is received.
+       It rides above the artwork, which would otherwise hide an inset shadow. */
+    .well::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      z-index: 2;
+      pointer-events: none;
+      border: 1px solid transparent;
+      transition: border-color 0.25s ease-out;
     }
+    .is-playing .well::after { border-color: var(--amber-deep); }
 
-
-    /* ── Streams Section ── */
-
-    .section {
-      margin-bottom: 28px;
-    }
-
-    .section-title {
-      font-size: 0.8rem;
+    .well-plate {
+      position: absolute;
+      left: 10px;
+      bottom: 8px;
+      font-size: 0.6875rem;
       font-weight: 600;
+      letter-spacing: 0.14em;
       text-transform: uppercase;
-      letter-spacing: 0.06em;
-      color: var(--text-muted);
-      margin-bottom: 12px;
+      color: var(--bone-faint);
     }
 
-    .stream-list {
+    .bay-readout {
       display: flex;
       flex-direction: column;
-      gap: 8px;
+      min-width: 0;
+      border-left: 1px solid var(--groove);
+      box-shadow: inset 1px 0 0 var(--sheen);
     }
 
-    .stream-row {
+    /* Bay header strip: the fascia's furniture, not a kicker. */
+    .bay-head {
       display: flex;
       align-items: center;
-      gap: 12px;
-      background: var(--bg-surface);
-      border: 1px solid var(--border);
-      border-radius: var(--radius-md);
-      padding: 12px 16px;
-      transition: border-color 0.2s;
-    }
-    .stream-row:hover {
-      border-color: var(--border-strong);
+      justify-content: space-between;
+      gap: 14px;
+      padding: 7px var(--pad);
+      background: var(--rail);
+      border-bottom: 1px solid var(--groove);
+      box-shadow: 0 1px 0 var(--sheen);
+      min-height: 34px;
     }
 
-    .stream-chip {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      padding: 4px 10px;
-      border-radius: var(--radius-sm);
-      font-size: 0.75rem;
+    .state {
+      font-size: var(--label-size);
       font-weight: 600;
-      font-family: ui-monospace, 'Cascadia Code', 'Source Code Pro', Menlo, Consolas, monospace;
-      background: var(--bg-elevated);
-      border: 1px solid var(--border);
-      color: var(--cyan-light);
-      cursor: pointer;
-      white-space: nowrap;
-      transition: background 0.2s, border-color 0.2s;
-    }
-    .stream-chip:hover {
-      background: var(--cyan);
-      border-color: var(--cyan);
-      color: var(--bg-deep);
-    }
-    .stream-chip.active {
-      background: var(--cyan);
-      border-color: var(--cyan);
-      color: var(--bg-deep);
-    }
-
-    .stream-chip-kbps {
-      font-weight: 400;
-      opacity: 0.7;
-    }
-
-    .stream-url {
-      flex: 1;
-      min-width: 0;
-      font-family: ui-monospace, 'Cascadia Code', 'Source Code Pro', Menlo, Consolas, monospace;
-      font-size: 0.78rem;
-      color: var(--text-secondary);
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-
-    .stream-listeners {
-      font-size: 0.72rem;
-      color: var(--text-muted);
-      white-space: nowrap;
-      flex-shrink: 0;
-    }
-
-    .copy-btn {
-      padding: 4px 10px;
-      border-radius: var(--radius-sm);
-      border: 1px solid var(--border-strong);
-      background: var(--bg-surface);
-      color: var(--text-secondary);
-      font-size: 0.72rem;
-      cursor: pointer;
-      white-space: nowrap;
-      flex-shrink: 0;
-      transition: background 0.2s, border-color 0.2s, color 0.2s;
-    }
-    .copy-btn:hover {
-      background: var(--teal);
-      border-color: var(--teal);
-      color: var(--bg-deep);
-    }
-    .copy-btn.copied {
-      background: var(--teal);
-      border-color: var(--teal);
-      color: var(--bg-deep);
-    }
-
-    /* ── Station Info ── */
-    .station-info {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 16px;
-      background: var(--bg-surface);
-      border: 1px solid var(--border);
-      border-radius: var(--radius-md);
-      padding: 18px 20px;
-      margin-bottom: 28px;
-    }
-
-    .station-stat-label {
-      font-size: 0.72rem;
-      color: var(--text-muted);
+      letter-spacing: 0.16em;
       text-transform: uppercase;
-      letter-spacing: 0.05em;
-      margin-bottom: 2px;
+      color: var(--amber);
+    }
+    .state:empty { display: none; }
+
+    .readout-body {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding: clamp(16px, 2.2vw, 26px) var(--pad) clamp(14px, 1.8vw, 20px);
+      min-width: 0;
+      flex: 1 1 auto;
     }
 
-    .station-stat-value {
-      font-size: 0.9rem;
-      color: var(--text-primary);
+    .track-title {
+      margin: 0;
+      font-size: clamp(1.6rem, 4.6vw, 3.75rem);
+      font-weight: 700;
+      line-height: 1.02;
+      letter-spacing: -0.025em;
+      text-wrap: balance;
+      overflow-wrap: anywhere;
+      max-width: 26ch;
     }
 
-    /* ── Footer ── */
-    .footer {
-      border-top: 1px solid var(--border);
-      padding-top: 20px;
-      margin-top: 8px;
+    /* Between tracks / before the first one the endpoint returns empty fields;
+       the panel states the condition instead of collapsing into a hole. */
+    .track-title:empty::before {
+      content: "Awaiting track";
+      color: var(--bone-faint);
+      font-size: var(--fs-display-compact);
+      letter-spacing: 0.01em;
     }
 
-    .footer-links {
+    /* Long titles step down a size instead of turning the panel into a wall of
+       type; the class is set by the readout script on load and on every poll. */
+    .track-title.is-long {
+      font-size: clamp(1.4rem, 3.1vw, 2.35rem);
+      letter-spacing: -0.015em;
+      line-height: 1.08;
+    }
+
+    .track-meta {
+      margin: 0;
       display: flex;
       flex-wrap: wrap;
+      align-items: baseline;
+      gap: 4px 8px;
+      font-size: 0.9375rem;
+      color: var(--bone-dim);
+      max-width: 62ch;
+      overflow: hidden;
+    }
+    .track-meta > span {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .track-meta > :empty { display: none; }
+    /* The separator rides with the album, so a wrapped line opens with it
+       instead of leaving a dot stranded at the end of the previous one. It only
+       appears when an artist precedes it. */
+    #trackArtist:not(:empty) ~ #trackAlbum:not(:empty)::before {
+      content: "·";
+      color: var(--bone-faint);
+      margin-right: 8px;
+    }
+
+    .audio-error {
+      margin: 0;
+      font-size: 0.8125rem;
+      color: var(--alarm);
+      overflow-wrap: anywhere;
+      max-width: 62ch;
+    }
+    .audio-error:empty { display: none; }
+
+    .transport {
+      display: flex;
+      align-items: flex-end;
+      gap: clamp(14px, 2vw, 28px);
+      margin-top: auto;
+      padding-top: 18px;
+      flex-wrap: wrap;
+      row-gap: 14px;
+    }
+
+    /* Transport key: rectangular, bevelled, amber while the stream runs. */
+    .key {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      padding: 13px 22px 11px;
+      min-width: 136px;
+      min-height: 50px;
+      background: var(--rail);
+      border: 1px solid var(--edge-hi);
+      border-bottom: 2px solid var(--bevel);
+      border-radius: 3px;
+      cursor: pointer;
+      box-shadow: inset 0 1px 0 var(--sheen);
+      transition: background 0.18s ease-out, border-color 0.18s ease-out, transform 0.09s ease-out;
+    }
+    .key:hover { border-color: var(--bone-faint); }
+    .key:active { transform: translateY(1px); border-bottom-width: 1px; }
+
+    .key-lamp {
+      width: 7px; height: 7px;
+      border-radius: 50%;
+      background: var(--lamp-off);
+      box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.5);
+      flex: none;
+    }
+
+    .key-legend {
+      font-size: 0.8125rem;
+      font-weight: 700;
+      letter-spacing: 0.2em;
+      text-transform: uppercase;
+      color: var(--bone);
+    }
+
+    .key[aria-pressed="true"] {
+      background: var(--amber);
+      border-color: var(--amber-deep);
+      border-bottom-color: var(--bevel-press);
+    }
+    .key[aria-pressed="true"] .key-legend { color: var(--well); }
+    .key[aria-pressed="true"] .key-lamp { background: var(--well); box-shadow: none; }
+
+    /* Fader with its own measured scale. */
+    .fader {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      min-width: 172px;
+      flex: 1 1 172px;
+      max-width: 268px;
+    }
+
+    .fader-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .fader-value {
+      font-size: 0.8125rem;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      color: var(--bone-dim);
+    }
+
+    .fader-input {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 32px;
+      margin: 0;
+      background: transparent;
+      cursor: pointer;
+      --fill: 80%;
+    }
+    .fader-input::-webkit-slider-runnable-track {
+      height: 4px;
+      background: linear-gradient(to right, var(--amber) var(--fill), var(--edge) var(--fill));
+      box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.4);
+    }
+    .fader-input::-moz-range-track { height: 4px; background: var(--edge); }
+    .fader-input::-moz-range-progress { height: 4px; background: var(--amber); }
+    .fader-input::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 9px;
+      height: 20px;
+      margin-top: -8px;
+      background: var(--bone);
+      border: 1px solid var(--groove);
+      border-radius: 1px;
+    }
+    .fader-input::-moz-range-thumb {
+      width: 9px;
+      height: 20px;
+      background: var(--bone);
+      border: 1px solid var(--groove);
+      border-radius: 1px;
+    }
+    .fader-input:focus-visible { outline-offset: 6px; }
+
+    .fader-scale {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.5625rem;
+      letter-spacing: 0.12em;
+      color: var(--bone-faint);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .noscript-hint {
+      display: none;
+      margin: 0;
+      font-size: 0.8125rem;
+      color: var(--bone-dim);
+      max-width: 62ch;
+    }
+
+    .tuned-line {
+      margin-top: auto;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      flex-wrap: wrap;
+      row-gap: 4px;
+      padding: 9px var(--pad) 11px;
+      border-top: 1px solid var(--groove);
+      box-shadow: inset 0 1px 0 var(--sheen);
+      font-size: var(--label-size);
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      color: var(--bone-faint);
+    }
+    .tuned-line b {
+      font-weight: 600;
+      color: var(--bone-dim);
+      letter-spacing: 0.16em;
+    }
+
+    /* ── Band table ── */
+    .bands { display: flex; flex-direction: column; }
+
+    .bands-note {
+      margin: 0;
+      font-size: 0.75rem;
+      color: var(--bone-dim);
+    }
+
+    .band-head {
+      display: flex;
+      align-items: center;
       gap: 16px;
-      margin-bottom: 12px;
+      padding: 7px var(--pad);
+      background: var(--rail);
+      border-bottom: 1px solid var(--groove);
+      box-shadow: 0 1px 0 var(--sheen);
+    }
+    .band-head > * {
+      font-size: 0.5625rem;
+      font-weight: 600;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      color: var(--bone-faint);
     }
 
-    .footer-link {
-      font-size: 0.78rem;
-      color: var(--text-muted);
-      transition: color 0.2s;
-    }
-    .footer-link:hover {
-      color: var(--cyan-light);
-    }
-
-    .footer-version {
-      font-size: 0.7rem;
-      color: var(--text-muted);
-      font-family: ui-monospace, 'Cascadia Code', 'Source Code Pro', Menlo, Consolas, monospace;
+    .band {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      padding: 11px var(--pad);
+      border-bottom: 1px solid var(--edge);
     }
 
-    /* ── Responsive: mobile < 768px ── */
-    @media (max-width: 767px) {
-      body {
-        padding-bottom: 80px;
-      }
+    .col-band { flex: 0 0 190px; min-width: 0; }
+    .col-rate { flex: 0 0 84px; }
+    .col-listen { flex: 0 0 104px; }
+    .col-buffer { flex: 0 0 84px; }
+    .col-url { flex: 1 1 0; min-width: 0; }
+    .col-link { flex: 0 0 84px; }
 
-      .page {
-        padding: 16px 12px 10px;
-      }
+    .band-key {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      width: 100%;
+      padding: 8px 11px;
+      background: var(--rail);
+      border: 1px solid var(--edge-hi);
+      border-bottom: 2px solid var(--bevel);
+      border-radius: 3px;
+      cursor: pointer;
+      text-align: left;
+      transition: background 0.18s ease-out, border-color 0.18s ease-out;
+    }
+    .band-key:hover { border-color: var(--bone-faint); }
+    .band-key.active {
+      border-color: var(--amber-deep);
+      border-bottom-color: var(--amber-deep);
+      background: rgb(255 176 32 / 0.09);
+    }
+    .band-key.active .band-name { color: var(--amber); }
+    .band-key.active .key-lamp {
+      background: var(--amber);
+      box-shadow: inset 0 0 0 1px var(--lamp-bezel);
+    }
 
-      .player-bar {
-        padding: 8px 14px;
-        gap: 10px;
-        min-height: 72px;
-        backdrop-filter: blur(12px) saturate(140%);
-        -webkit-backdrop-filter: blur(12px) saturate(140%);
-        background: rgb(12 24 33 / 0.88);
-      }
+    .band-name {
+      font-size: 0.8125rem;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      color: var(--bone);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      flex: 1 1 auto;
+      min-width: 0;
+    }
 
-      .player-cover {
-        width: 42px;
-        height: 42px;
-      }
+    .band-plain {
+      display: none;
+      align-items: baseline;
+      gap: 8px;
+      font-size: 0.8125rem;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      color: var(--bone);
+    }
 
-      .player-track {
-        font-size: 0.8rem;
-      }
+    .band-codec {
+      font-size: 0.5625rem;
+      font-weight: 600;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--bone-faint);
+      flex: none;
+    }
 
-      .player-meta {
-        font-size: 0.66rem;
-      }
+    .band-value {
+      font-size: 0.875rem;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      color: var(--bone);
+    }
 
-      .player-stats {
-        display: none;
-      }
+    /* The encoder sleeps when nobody listens; buffer bytes are stale then, so
+       the cell states the machine's real condition instead. */
+    .band-value[data-state="idle"] {
+      font-size: 0.6875rem;
+      font-weight: 600;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--bone-faint);
+    }
 
-      .play-btn {
-        width: 38px;
-        height: 38px;
-      }
-      .play-btn svg {
-        width: 16px;
-        height: 16px;
-      }
+    .band-url {
+      font-family: var(--mono);
+      font-size: 0.75rem;
+      color: var(--bone-dim);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      text-decoration: none;
+      border-bottom: 1px solid var(--edge-hi);
+      padding-bottom: 1px;
+      transition: color 0.18s ease-out, border-color 0.18s ease-out;
+    }
+    .band-url:hover { color: var(--bone); border-bottom-color: var(--amber-deep); }
 
-      .volume-slider {
-        width: 48px;
-      }
+    .band-copy {
+      flex: 0 0 84px;
+      padding: 8px 0 7px;
+      background: transparent;
+      border: 1px solid var(--edge-hi);
+      border-radius: 3px;
+      font-size: var(--label-size);
+      font-weight: 600;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      color: var(--bone-dim);
+      cursor: pointer;
+      transition: color 0.18s ease-out, border-color 0.18s ease-out;
+    }
+    .band-copy:hover { color: var(--bone); border-color: var(--bone-faint); }
+    .band-copy.copied { color: var(--amber); border-color: var(--amber-deep); }
 
-      .station-info {
-        grid-template-columns: 1fr;
-      }
+    /* ── Footer ── */
+    .foot {
+      padding: 18px var(--pad) 22px;
+      border-top: 1px solid var(--groove);
+      box-shadow: inset 0 1px 0 var(--sheen);
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      row-gap: 10px;
+    }
 
-      .stream-row {
+    .foot-links { display: flex; gap: 20px; flex-wrap: wrap; align-items: baseline; }
+
+    .foot-link {
+      font-size: 0.75rem;
+      font-weight: 600;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      color: var(--bone-dim);
+      padding: 6px 0 4px;
+      border-bottom: 1px solid var(--edge-hi);
+      transition: color 0.18s ease-out, border-color 0.18s ease-out;
+    }
+    .foot-link:hover { color: var(--amber); border-bottom-color: var(--amber-deep); }
+
+    .foot-meta {
+      display: flex;
+      align-items: baseline;
+      gap: 14px;
+      flex-wrap: wrap;
+      font-family: var(--mono);
+      font-size: 0.6875rem;
+      color: var(--bone-faint);
+    }
+
+    /* ── Emission: the only authored motion ── */
+    .arc-pulse {
+      stroke: var(--amber);
+      stroke-dasharray: 12 200;
+      stroke-dashoffset: 212;
+      opacity: 0;
+    }
+    .is-playing .arc-pulse {
+      opacity: 1;
+      animation: emit 3.2s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+    }
+    .is-playing .arc-pulse--outer { animation-delay: 0.5s; }
+
+    @keyframes emit {
+      0%   { stroke-dashoffset: 212; opacity: 0; }
+      14%  { opacity: 1; }
+      70%  { opacity: 0.85; }
+      100% { stroke-dashoffset: 0; opacity: 0; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .is-playing .arc-pulse { animation: none; opacity: 0; }
+      .counter.is-roll { animation: none; }
+      .seg, .well::after, .key, .band-key, .band-copy, .foot-link, .band-url { transition: none; }
+      .key:active { transform: none; }
+    }
+
+    /* ── Tablet and below: the band rows stack so the URL keeps its width ── */
+    @media (max-width: 900px) {
+      .band-head { display: none; }
+      .col-listen .unit { display: inline; }
+      .band {
         flex-wrap: wrap;
+        row-gap: 8px;
+        gap: 10px;
+        padding: 13px var(--pad);
       }
+      .col-band { flex: 1 1 100%; }
+      .col-rate, .col-listen, .col-buffer { flex: 0 0 auto; }
+      .col-url { flex: 1 1 100%; order: 6; }
+      .band-copy { flex: 0 0 auto; padding: 7px 12px; }
+    }
 
-      .stream-url {
-        order: 3;
-        width: 100%;
-        margin-top: 4px;
+    @media (min-width: 901px) {
+      .col-listen .unit { display: none; }
+    }
+
+    /* ── Narrow: phone in one hand ── */
+    @media (max-width: 720px) {
+      :root { --pad: 16px; }
+      .rail { gap: 12px; padding: 11px var(--pad); }
+      .rail-readout { gap: 14px; padding-left: 0; border-left: 0; }
+      /* The gauge keeps its engraved segments on the phone, at a smaller pitch
+         and capped so the rail still fits one line. */
+      .seg { width: 2px; height: 9px; }
+      .segments { gap: 2px; }
+      .segments .seg:nth-child(n+9) { display: none; }
+      /* The station line keeps its description on a second engraved line. */
+      .plate-desc {
+        flex: 1 1 100%;
+        display: block;
+        max-width: 100%;
       }
+      .plate-genre + .plate-dot { display: none; }
+      .bay-head {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 2px;
+        padding-top: 8px;
+        padding-bottom: 8px;
+      }
+      /* The monitor keeps its dominance and its square: full width, capped by
+         the viewport height, above the readout. */
+      .stage { grid-template-columns: minmax(0, 1fr); }
+      .bay-well {
+        border-right: 0;
+        border-bottom: 1px solid var(--groove);
+        box-shadow: 0 1px 0 var(--sheen);
+        padding: 14px var(--pad);
+        align-items: center;
+      }
+      .well { max-width: min(100%, 46vh); margin-inline: auto; }
+      .well-fallback svg { width: 76%; }
+      .bands-note { display: none; }
+      .transport { gap: 14px; }
+      .key { min-width: 118px; padding: 12px 16px 10px; }
+      .fader { flex-basis: 124px; }
+    }
+
+    @media (max-width: 420px) {
+      .brand-word { letter-spacing: 0.16em; }
+      .rail-readout .gauge--listeners .label { display: none; }
+      .track-title { font-size: var(--fs-display-compact); }
+      .well-plate { display: none; }
     }
   </style>
+  <noscript>
+    <style>
+      .transport, .state, .bands-note { display: none; }
+      .band-key, .band-copy, .band-head .col-link { display: none; }
+      .band-plain { display: flex; }
+      .noscript-hint { display: block; }
+    </style>
+  </noscript>
 </head>
 <body>
   <audio id="radioStream" preload="none" aria-label="Radio stream">
-    <source src="/{{ first_stream }}" type="audio/mpeg">
+    <source src="/{{ first_stream }}" type="{{ first_mime }}">
   </audio>
 
-  <div class="page">
-    <!-- Zone 1: Station Info -->
-    <section class="section" aria-label="Station Info">
-      <div class="section-title">Station</div>
-      <div class="station-info">
-        <div>
-          <div class="station-stat-label">Name</div>
-          <div class="station-stat-value">{{ station_name }}</div>
-        </div>
-        <div>
-          <div class="station-stat-label">Genre</div>
-          <div class="station-stat-value">{{ station_genre }}</div>
-        </div>
-        <div>
-          <div class="station-stat-label">Uptime</div>
-          <div class="station-stat-value">{{ uptime }}</div>
-        </div>
-        <div>
-          <div class="station-stat-label">Description</div>
-          <div class="station-stat-value">{{ station_description }}</div>
-        </div>
+  <div class="fascia">
+    <header class="rail grooved">
+      <div class="brand">
+        <svg width="34" height="29" viewBox="0 0 40 34" fill="none" aria-hidden="true">
+          <g stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+            <path class="arc-base" d="M14 9 A6 6 0 0 1 26 9" stroke-width="1.5"/>
+            <path class="arc-base" d="M10.5 9 A9.5 9.5 0 0 1 29.5 9" stroke-width="1.5"/>
+            <circle cx="20" cy="9" r="1.7" fill="currentColor" stroke="none"/>
+            <path d="M17.9 31.5 L19.55 12.2 M22.1 31.5 L20.45 12.2" stroke-width="1.2"/>
+            <path d="M16.5 31.5 H23.5" stroke-width="1.4"/>
+            <path d="M17.9 26.6 H22.1 M18.5 21.6 H21.5 M19.1 17 H20.9" stroke-width="1"/>
+          </g>
+        </svg>
+        <span class="brand-word">Funkstrom</span>
       </div>
-    </section>
 
-    <!-- Zone 2: Streams -->
-    <section class="section" aria-label="Streams">
-      <div class="section-title">Listen</div>
-      <div class="stream-list" id="streamList">
-        {% for stream in streams %}
-        <div class="stream-row" data-stream-name="{{ stream.name }}">
-          <span class="stream-chip" data-stream="{{ stream.name }}">
-            {{ stream.name }}<span class="stream-chip-kbps">/{{ stream.bitrate }}k</span>
-          </span>
-          <span class="stream-url">{{ stream.url }}</span>
-          <span class="stream-listeners">0 listening</span>
-          <button class="copy-btn" data-url="{{ stream.url }}">Copy</button>
-        </div>
-        {% endfor %}
+      <div class="rail-air">
+        <span class="lamp" id="airLamp" data-state="on" aria-hidden="true"></span>
+        <span class="air-label" id="airLabel">On Air</span>
       </div>
-    </section>
 
-    <!-- Footer -->
-    <footer class="footer">
-      <div class="footer-links">
-        <a class="footer-link" href="/status">Status JSON</a>
-        <a class="footer-link" href="/current">Current Track</a>
-        <a class="footer-link" href="/docs">API Docs</a>
+      <div class="rail-spacer"></div>
+
+      <div class="rail-readout">
+        <div class="gauge">
+          <span class="label">Air time</span>
+          <span class="counter" id="airTime">{{ uptime }}</span>
+        </div>
+        <div class="gauge gauge--listeners">
+          <span class="label">Listeners</span>
+          <span class="segments" id="listenerMeter" aria-hidden="true"></span>
+          <span class="rail-value"><span id="listenerTotal" class="num">{{ listeners }}</span> <span class="unit">listening</span></span>
+        </div>
       </div>
-      <div class="footer-version">{{ version }}</div>
+    </header>
+
+    <div class="plate grooved">
+      <span class="label">Station</span>
+      <span class="plate-name">{{ station_name }}</span>
+      <span class="plate-dot" aria-hidden="true"></span>
+      <span class="plate-genre">{{ station_genre }}</span>
+      <span class="plate-dot" aria-hidden="true"></span>
+      <span class="plate-desc">{{ station_description }}</span>
+    </div>
+
+    <main>
+      <section class="stage grooved" aria-label="Now Playing">
+        <div class="bay-well">
+          <figure class="well" id="artWell">
+            <div class="well-fallback" aria-hidden="true">
+              <svg viewBox="0 0 40 34" fill="none">
+                <g class="stroke" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+                  <path class="arc-base" d="M14 9 A6 6 0 0 1 26 9"/>
+                  <path class="arc-base" d="M10.5 9 A9.5 9.5 0 0 1 29.5 9"/>
+                  <path class="arc-pulse" d="M14 9 A6 6 0 0 1 26 9"/>
+                  <path class="arc-pulse arc-pulse--outer" d="M10.5 9 A9.5 9.5 0 0 1 29.5 9"/>
+                  <circle cx="20" cy="9" r="1.7" fill="currentColor" stroke="none"/>
+                  <path d="M17.9 31.5 L19.55 12.2 M22.1 31.5 L20.45 12.2"/>
+                  <path d="M16.5 31.5 H23.5"/>
+                  <path d="M17.9 26.6 H22.1 M18.5 21.6 H21.5 M19.1 17 H20.9"/>
+                </g>
+              </svg>
+              <span class="well-plate">No artwork</span>
+            </div>
+            <img class="well-art" id="playerCover" src="{{ cover_src }}" alt="">
+          </figure>
+        </div>
+
+        <div class="bay-readout">
+          <div class="bay-head">
+            <span class="label" id="nowPlayingLabel">Now Playing</span>
+            <span class="state" id="playerState" aria-live="polite"></span>
+          </div>
+
+          <div class="readout-body" role="group" aria-labelledby="nowPlayingLabel">
+            <h1 class="track-title" id="trackTitle">{{ track_title }}</h1>
+
+            <p class="track-meta">
+              <span id="trackArtist">{{ track_artist }}</span>
+              <span id="trackAlbum">{{ album }}</span>
+            </p>
+
+            <p class="audio-error" id="audioError" role="status"></p>
+
+            <div class="transport">
+              <button type="button" class="key" id="playBtn" aria-pressed="false" aria-label="Play stream">
+                <span class="key-lamp" aria-hidden="true"></span>
+                <span class="key-legend" id="playLegend">Play</span>
+              </button>
+
+              <div class="fader">
+                <div class="fader-head">
+                  <label class="label" for="volumeSlider">Volume</label>
+                  <span class="fader-value" id="volumeValue">80</span>
+                </div>
+                <input type="range" class="fader-input" id="volumeSlider" min="0" max="100" value="80" aria-label="Volume">
+                <div class="fader-scale" aria-hidden="true"><span>0</span><span>50</span><span>100</span></div>
+              </div>
+            </div>
+
+            <p class="noscript-hint">Playback needs JavaScript. Open any stream URL below in a player.</p>
+          </div>
+
+          <p class="tuned-line">
+            <span>Tuned to</span>
+            <b id="playerStreamLabel">{{ first_stream }}</b>
+            <b><span id="playerBitrate" class="num">{{ bitrate }}</span> kbps</b>
+          </p>
+        </div>
+      </section>
+
+      <section class="bands grooved" aria-labelledby="bandsTitle">
+        <div class="bay-head">
+          <h2 class="label" id="bandsTitle">Bands</h2>
+          <p class="bands-note">Switching re-tunes this player. Copy a URL to listen on another device.</p>
+        </div>
+
+        <div class="band-head" aria-hidden="true">
+          <span class="col-band">Band</span>
+          <span class="col-rate">Rate</span>
+          <span class="col-listen">Listeners</span>
+          <span class="col-buffer">Buffer</span>
+          <span class="col-url">Stream URL</span>
+          <span class="col-link">Link</span>
+        </div>
+
+        <div id="bandList">
+          {% for stream in streams %}
+          <div class="band" data-stream-name="{{ stream.name }}" data-bitrate="{{ stream.bitrate }}">
+            <div class="col-band">
+              <button type="button" class="band-key{{ stream.active_class }}" data-stream="{{ stream.name }}" data-mime="{{ stream.mime }}" aria-pressed="{{ stream.aria_pressed }}" aria-label="Tune to the {{ stream.name }} band, {{ stream.bitrate }} kbps">
+                <span class="key-lamp" aria-hidden="true"></span>
+                <span class="band-name">{{ stream.name }}</span>
+                <span class="band-codec">{{ stream.format }}</span>
+              </button>
+              <span class="band-plain">{{ stream.name }}<span class="band-codec">{{ stream.format }}</span></span>
+            </div>
+            <span class="band-value col-rate" data-rate>{{ stream.bitrate }} <span class="unit">kbps</span></span>
+            <span class="col-listen band-value"><span class="num" data-listeners>{{ stream.listeners }}</span> <span class="unit">listening</span></span>
+            <span class="col-buffer band-value" data-buffer>—</span>
+            <a class="band-url col-url" href="{{ stream.url }}" target="_blank" rel="noopener">{{ stream.url }}</a>
+            <button type="button" class="band-copy col-link" data-url="{{ stream.url }}" aria-label="Copy {{ stream.name }} stream URL">Copy</button>
+          </div>
+          {% endfor %}
+        </div>
+      </section>
+    </main>
+
+    <footer class="foot">
+      <nav class="foot-links" aria-label="Server endpoints">
+        <a class="foot-link" href="/status">Status</a>
+        <a class="foot-link" href="/current">Track</a>
+        <a class="foot-link" href="/docs">API</a>
+      </nav>
+      <div class="foot-meta">
+        <span>{{ public_url }}</span>
+        <span>{{ version }}</span>
+      </div>
     </footer>
   </div>
 
-  <!-- Zone 3: Player Bar (bottom, with now-playing info) -->
-  <div class="player-bar" id="playerBar" role="region" aria-label="Now Playing - Audio player">
-    <img class="player-cover" src="{{ cover_url }}" alt="" onerror="this.style.display='none'">
-    <div class="player-info">
-      <div class="player-track" id="playerTrack"><span class="live-dot"></span>{{ current_track }}</div>
-      <div class="player-meta">
-        <span id="track-artist"></span>
-        <span class="player-meta-sep">-</span>
-        <span id="track-album">{{ album }}</span>
-        <span class="player-meta-sep">-</span>
-        <span class="player-stats">
-          <span class="player-listeners">{{ listeners }} listening</span>
-          <span class="player-meta-sep">-</span>
-          <span class="player-bitrate">{{ bitrate }}k</span>
-          <span class="player-meta-sep">-</span>
-          <span class="player-stream-label" id="playerStreamLabel"></span>
-        </span>
-      </div>
-      <div class="audio-error" id="audioError">Unable to play stream. Check connection or try another format.</div>
-    </div>
-    <div class="player-controls">
-      <button class="play-btn" id="playBtn" aria-label="Play" type="button">
-        <svg id="playIcon" viewBox="0 0 16 16"><path d="M5 3l9 5-9 5V3z"/></svg>
-        <svg id="pauseIcon" viewBox="0 0 16 16" style="display:none"><path d="M5 3h2v10H5V3zm4 0h2v10H9V3z"/></svg>
-      </button>
-      <div class="volume-wrap">
-        <svg class="volume-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <path d="M11 5L6 9H2v6h4l5 4V5z"/>
-          <path d="M19.07 4.93a10 10 0 010 14.14M15.54 8.46a5 5 0 010 7.07"/>
-        </svg>
-        <input type="range" class="volume-slider" id="volumeSlider" min="0" max="100" value="80" aria-label="Volume">
-      </div>
-    </div>
-  </div>
-
   <script>
-  (function() {
+  (function () {
     var audio = document.getElementById('radioStream');
+    var source = audio.querySelector('source');
+    var cover = document.getElementById('playerCover');
     var playBtn = document.getElementById('playBtn');
-    var playIcon = document.getElementById('playIcon');
-    var pauseIcon = document.getElementById('pauseIcon');
+    var playLegend = document.getElementById('playLegend');
     var volumeSlider = document.getElementById('volumeSlider');
-    var playerTrack = document.getElementById('playerTrack');
-    var playerStreamLabel = document.getElementById('playerStreamLabel');
+    var volumeValue = document.getElementById('volumeValue');
+    var playerState = document.getElementById('playerState');
     var audioError = document.getElementById('audioError');
-    var trackArtist = document.getElementById('track-artist');
-    var trackAlbum = document.getElementById('track-album');
-    var streamList = document.getElementById('streamList');
+    var trackTitle = document.getElementById('trackTitle');
+    var trackArtist = document.getElementById('trackArtist');
+    var trackAlbum = document.getElementById('trackAlbum');
+    var playerStreamLabel = document.getElementById('playerStreamLabel');
+    var playerBitrate = document.getElementById('playerBitrate');
+    var bandList = document.getElementById('bandList');
+    var airLamp = document.getElementById('airLamp');
+    var airLabel = document.getElementById('airLabel');
+    var airTime = document.getElementById('airTime');
+    var listenerTotal = document.getElementById('listenerTotal');
+    var listenerMeter = document.getElementById('listenerMeter');
 
+    var MAX_SEGMENTS = 12;
+    var POLL_MS = 8000;
     var playing = false;
-    var currentStream = '{{ first_stream }}';
+    var tuned = '{{ first_stream }}';
+    var baseTitle = document.title;
+    // Seeded from the server-rendered readout so the first poll does not
+    // re-download artwork it already has.
+    var lastTrackKey = [trackArtist.textContent, trackTitle.textContent, trackAlbum.textContent].join('\u0000');
     var pollTimer = null;
-    var tabHidden = false;
+    var airTimer = null;
+    var airBase = null;
+    var meterBuilt = false;
+
+    function setText(el, value) {
+      if (el && el.textContent !== value) el.textContent = value;
+    }
+
+    // Long titles step down a size rather than filling the panel with type.
+    function fitTitle(text) {
+      trackTitle.classList.toggle('is-long', text.length > 32);
+    }
+
+    function pad2(n) {
+      return (n < 10 ? '0' : '') + n;
+    }
+
+    // ── Panel lamp and state line ──
+    // "On Air" is a property of the station, not of this client: every stream
+    // sleeps its encoder between listeners, which is standby, not off air.
+    function setAir(onAir) {
+      airLamp.setAttribute('data-state', onAir ? 'on' : 'off');
+      setText(airLabel, onAir ? 'On Air' : 'Off Air');
+    }
+
+    function setState(text) {
+      setText(playerState, text);
+    }
+
+    function showError(text) {
+      setText(audioError, text);
+    }
 
     // ── Volume ──
-    var savedVol = localStorage.getItem('funkstrom-volume');
-    if (savedVol !== null) {
-      volumeSlider.value = savedVol;
-      audio.volume = savedVol / 100;
-    } else {
-      audio.volume = 0.8;
+    function paintFader() {
+      var value = Number(volumeSlider.value);
+      volumeSlider.style.setProperty('--fill', value + '%');
+      setText(volumeValue, String(value));
     }
 
-    volumeSlider.addEventListener('input', function() {
-      audio.volume = this.value / 100;
-      localStorage.setItem('funkstrom-volume', this.value);
+    try {
+      var savedVolume = localStorage.getItem('funkstrom-volume');
+      if (savedVolume !== null) volumeSlider.value = savedVolume;
+    } catch (e) { /* storage can be blocked; the default stands */ }
+    audio.volume = Number(volumeSlider.value) / 100;
+    paintFader();
+
+    volumeSlider.addEventListener('input', function () {
+      audio.volume = Number(this.value) / 100;
+      paintFader();
+      try { localStorage.setItem('funkstrom-volume', this.value); } catch (e) { /* ignore */ }
     });
 
-    // ── Play / Pause ──
+    // ── Artwork ──
+    // The server only sends /cover.jpg for a track that has artwork; a later
+    // track change probes first, and a miss falls back to the same transparent
+    // pixel the server uses, so the ident shows without a broken-image glyph.
+    var NO_COVER = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+
+    function refreshCover() {
+      var url = '/cover.jpg?t=' + Date.now();
+      var probe = new Image();
+      probe.onload = function () { cover.src = url; };
+      probe.onerror = function () { cover.src = NO_COVER; };
+      probe.src = url;
+    }
+
+    cover.addEventListener('error', function () { cover.src = NO_COVER; });
+
+    // ── Transport ──
     function setPlaying(state) {
       playing = state;
-      playIcon.style.display = state ? 'none' : '';
-      pauseIcon.style.display = state ? '' : 'none';
-      playBtn.setAttribute('aria-label', state ? 'Pause' : 'Play');
+      document.body.classList.toggle('is-playing', state);
+      playBtn.setAttribute('aria-pressed', state ? 'true' : 'false');
+      playBtn.setAttribute('aria-label', state ? 'Pause stream' : 'Play stream');
+      setText(playLegend, state ? 'Pause' : 'Play');
     }
 
-    playBtn.addEventListener('click', function() {
+    function playStream() {
+      showError('');
+      setState('Connecting');
+      var started = audio.play();
+      if (started !== undefined) {
+        started.catch(function (e) {
+          setState('');
+          showError('Playback blocked. Check the connection or try a lower band.');
+          console.warn('Audio play failed:', e);
+        });
+      }
+    }
+
+    playBtn.addEventListener('click', function () {
       if (playing) {
         audio.pause();
-        setPlaying(false);
       } else {
-        audioError.classList.remove('visible');
-        var playPromise = audio.play();
-        if (playPromise !== undefined) {
-          playPromise.then(function() {
-            setPlaying(true);
-          }).catch(function(e) {
-            audioError.classList.add('visible');
-            console.warn('Audio play failed:', e);
-          });
-        }
+        playStream();
       }
     });
 
-    audio.addEventListener('play', function() { setPlaying(true); });
-    audio.addEventListener('pause', function() { setPlaying(false); });
-    audio.addEventListener('ended', function() { setPlaying(false); });
-
-    audio.addEventListener('error', function() {
-      audioError.classList.add('visible');
+    audio.addEventListener('play', function () { setPlaying(true); });
+    audio.addEventListener('playing', function () {
+      setState('');
+      showError('');
+    });
+    audio.addEventListener('waiting', function () {
+      if (playing) setState('Buffering');
+    });
+    audio.addEventListener('pause', function () {
+      setState('');
       setPlaying(false);
     });
-
-    audio.addEventListener('playing', function() {
-      audioError.classList.remove('visible');
+    audio.addEventListener('ended', function () { setPlaying(false); });
+    audio.addEventListener('error', function () {
+      setState('');
+      setPlaying(false);
+      showError('Stream unavailable. Try another band, or copy a URL into a player.');
     });
 
-    // ── Stream switching ──
-    function switchStream(name) {
-      currentStream = name;
-      var wasPlaying = playing;
-      audio.pause();
-      audio.querySelector('source').src = '/' + name;
-      audio.load();
-      playerStreamLabel.textContent = name;
+    // ── Bands ──
+    function rowFor(name) {
+      var rows = bandList.querySelectorAll('.band');
+      for (var i = 0; i < rows.length; i++) {
+        if (rows[i].getAttribute('data-stream-name') === name) return rows[i];
+      }
+      return null;
+    }
 
-      var chips = streamList.querySelectorAll('.stream-chip');
-      chips.forEach(function(c) {
-        c.classList.toggle('active', c.getAttribute('data-stream') === name);
-      });
-
-      if (wasPlaying) {
-        var playPromise = audio.play();
-        if (playPromise !== undefined) {
-          playPromise.catch(function(e) {
-            audioError.classList.add('visible');
-            console.warn('Stream switch play failed:', e);
-          });
-        }
+    function markActive(name) {
+      var keys = bandList.querySelectorAll('.band-key');
+      for (var i = 0; i < keys.length; i++) {
+        var isActive = keys[i].getAttribute('data-stream') === name;
+        keys[i].classList.toggle('active', isActive);
+        keys[i].setAttribute('aria-pressed', isActive ? 'true' : 'false');
       }
     }
 
-    streamList.addEventListener('click', function(e) {
-      var chip = e.target.closest('.stream-chip');
-      if (chip) {
-        switchStream(chip.getAttribute('data-stream'));
+    function switchStream(name) {
+      if (name === tuned) {
+        if (!playing) playStream();
+        return;
       }
-      var copyBtn = e.target.closest('.copy-btn');
-      if (copyBtn) {
-        var url = copyBtn.getAttribute('data-url');
-        copyToClipboard(url);
-        copyBtn.textContent = 'Copied';
-        copyBtn.classList.add('copied');
-        setTimeout(function() {
-          copyBtn.textContent = 'Copy';
-          copyBtn.classList.remove('copied');
-        }, 2000);
+
+      tuned = name;
+      var row = rowFor(name);
+      var wasPlaying = playing;
+
+      audio.pause();
+      source.src = '/' + name;
+      if (row) {
+        source.type = row.querySelector('.band-key').getAttribute('data-mime') || source.type;
+        setText(playerStreamLabel, name);
+        setText(playerBitrate, row.getAttribute('data-bitrate'));
       }
+      audio.load();
+      markActive(name);
+      setAir(true);
+
+      if (wasPlaying) playStream();
+    }
+
+    bandList.addEventListener('click', function (event) {
+      var key = event.target.closest('.band-key');
+      if (key) {
+        switchStream(key.getAttribute('data-stream'));
+        return;
+      }
+      var copy = event.target.closest('.band-copy');
+      if (copy) copyUrl(copy);
     });
 
-    // ── Copy to clipboard ──
+    // ── Copy ──
+    function copyUrl(button) {
+      var label = button.getAttribute('aria-label');
+      copyToClipboard(button.getAttribute('data-url'));
+      setText(button, 'Copied');
+      button.setAttribute('aria-label', 'Stream URL copied');
+      button.classList.add('copied');
+      setTimeout(function () {
+        setText(button, 'Copy');
+        button.setAttribute('aria-label', label);
+        button.classList.remove('copied');
+      }, 2000);
+    }
+
     function copyToClipboard(text) {
       if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(text).catch(function(){});
-      } else {
-        var ta = document.createElement('textarea');
-        ta.value = text;
-        ta.style.position = 'fixed';
-        ta.style.opacity = '0';
-        document.body.appendChild(ta);
-        ta.select();
-        try { document.execCommand('copy'); } catch(e) {}
-        document.body.removeChild(ta);
+        navigator.clipboard.writeText(text).catch(function () { /* ignored */ });
+        return;
+      }
+      var field = document.createElement('textarea');
+      field.value = text;
+      field.style.position = 'fixed';
+      field.style.opacity = '0';
+      document.body.appendChild(field);
+      field.select();
+      try { document.execCommand('copy'); } catch (e) { /* ignored */ }
+      document.body.removeChild(field);
+    }
+
+    // ── Listener meter ──
+    function paintListeners(total) {
+      if (!meterBuilt) {
+        for (var i = 0; i < MAX_SEGMENTS; i++) {
+          var segment = document.createElement('span');
+          segment.className = 'seg';
+          listenerMeter.appendChild(segment);
+        }
+        meterBuilt = true;
+      }
+      var lit = Math.min(total, MAX_SEGMENTS);
+      var segments = listenerMeter.children;
+      for (var j = 0; j < segments.length; j++) {
+        segments[j].classList.toggle('is-on', j < lit);
+      }
+      setText(listenerTotal, String(total));
+    }
+
+    // ── Air-time counter ──
+    function parseUptime(text) {
+      var match = /(\d+)h\s+(\d+)m\s+(\d+)s/.exec(text || '');
+      if (!match) return null;
+      return Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3]);
+    }
+
+    function paintAirTime(seconds) {
+      var next = pad2(Math.floor(seconds / 3600)) + ':' + pad2(Math.floor((seconds % 3600) / 60)) + ':' + pad2(seconds % 60);
+      if (airTime.textContent === next) return;
+      var minuteChanged = airTime.textContent.slice(0, 5) !== next.slice(0, 5);
+      setText(airTime, next);
+      // The odometer only rolls when a minute turns; the seconds just advance.
+      if (minuteChanged && airTime.textContent !== '00:00:00') {
+        airTime.classList.remove('is-roll');
+        void airTime.offsetWidth;
+        airTime.classList.add('is-roll');
       }
     }
 
-    // ── Polling /current ──
-    function parseMetadata(trackStr) {
-      // Expected format: "Artist - Title" (ICY metadata convention)
-      var result = { title: trackStr, artist: '' };
-      var dashIdx = trackStr.indexOf(' - ');
-      if (dashIdx > 0) {
-        result.artist = trackStr.substring(0, dashIdx);
-        result.title = trackStr.substring(dashIdx + 3);
-      }
-      return result;
+    // The server reports whole seconds every poll; the counter advances locally
+    // in between so the panel keeps time without extra requests.
+    function startAirTimer() {
+      stopAirTimer();
+      if (!airBase) return;
+      airTimer = setInterval(function () {
+        paintAirTime(airBase.seconds + Math.floor((Date.now() - airBase.at) / 1000));
+      }, 1000);
     }
 
-    function pollCurrent() {
-      if (tabHidden) return;
+    function stopAirTimer() {
+      if (airTimer) { clearInterval(airTimer); airTimer = null; }
+    }
+
+    function seedAirBase(text) {
+      var parts = (text || '').split(':');
+      if (parts.length !== 3) return;
+      airBase = {
+        seconds: Number(parts[0]) * 3600 + Number(parts[1]) * 60 + Number(parts[2]),
+        at: Date.now(),
+      };
+    }
+
+    function formatBytes(bytes) {
+      if (typeof bytes !== 'number') return '—';
+      if (bytes >= 1048576) return (bytes / 1048576).toFixed(1) + ' MB';
+      return Math.round(bytes / 1024) + ' KB';
+    }
+
+    function paintBuffer(stream) {
+      var row = rowFor(stream.name);
+      if (!row) return;
+      var cell = row.querySelector('[data-buffer]');
+      if (stream.status === 'idle' || stream.status === 'offline') {
+        cell.setAttribute('data-state', 'idle');
+        setText(cell, stream.status === 'offline' ? 'Offline' : 'Idle');
+        return;
+      }
+      cell.removeAttribute('data-state');
+      setText(cell, formatBytes(stream.buffer_bytes));
+    }
+
+    // ── Polling ──
+    function pollNowPlaying() {
       fetch('/current')
-        .then(function(r) { return r.json(); })
-        .then(function(data) {
-          var track = data.current_track || '';
+        .then(function (response) { return response.json(); })
+        .then(function (data) {
+          var title = data.title || '';
+          var artist = data.artist || '';
           var album = data.album || '';
-          var meta = parseMetadata(track);
 
-          if (trackArtist.textContent !== meta.artist) {
-            trackArtist.textContent = meta.artist;
+          setText(trackTitle, title);
+          setText(trackArtist, artist);
+          setText(trackAlbum, album);
+          fitTitle(title);
+
+          var key = [artist, title, album].join('\u0000');
+          if (key !== lastTrackKey) {
+            lastTrackKey = key;
+            refreshCover();
           }
-          if (trackAlbum.textContent !== album) {
-            trackAlbum.textContent = album;
-          }
-          if (playerTrack.textContent !== meta.title) {
-            playerTrack.textContent = meta.title;
-          }
-          document.title = (track || '{{ station_name }}') + ' / Funkstrom';
+
+          var nowPlaying = artist && title ? artist + ' — ' + title : (title || artist);
+          document.title = nowPlaying ? nowPlaying + ' / Funkstrom' : baseTitle;
         })
-        .catch(function(e) { console.warn('/current poll failed:', e); });
+        .catch(function (e) { console.warn('/current poll failed:', e); });
+    }
+
+    function pollStatus() {
+      fetch('/status')
+        .then(function (response) { return response.json(); })
+        .then(function (data) {
+          var streams = data.streams || [];
+          var total = 0;
+          var onAir = false;
+
+          for (var i = 0; i < streams.length; i++) {
+            var stream = streams[i];
+            total += stream.listeners;
+            if (stream.status !== 'offline') onAir = true;
+
+            var row = rowFor(stream.name);
+            if (row) setText(row.querySelector('[data-listeners]'), String(stream.listeners));
+            paintBuffer(stream);
+          }
+
+          setAir(onAir || streams.length === 0);
+          paintListeners(total);
+
+          var seconds = parseUptime(data.uptime);
+          if (seconds !== null) {
+            airBase = { seconds: seconds, at: Date.now() };
+            paintAirTime(seconds);
+            startAirTimer();
+          }
+        })
+        .catch(function (e) { console.warn('/status poll failed:', e); });
+    }
+
+    function poll() {
+      if (document.hidden) return;
+      pollNowPlaying();
+      pollStatus();
     }
 
     function startPolling() {
       stopPolling();
-      pollCurrent();
-      pollTimer = setInterval(pollCurrent, 8000);
+      poll();
+      startAirTimer();
+      pollTimer = setInterval(poll, POLL_MS);
     }
 
     function stopPolling() {
       if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+      stopAirTimer();
     }
 
-    // ── Visibility API ──
-    document.addEventListener('visibilitychange', function() {
-      tabHidden = document.hidden;
-      if (tabHidden) {
+    document.addEventListener('visibilitychange', function () {
+      if (document.hidden) {
         stopPolling();
       } else {
         startPolling();
       }
     });
 
-    // ── Spacebar toggle ──
-    document.addEventListener('keydown', function(e) {
-      if (e.code === 'Space' && e.target === document.body) {
-        e.preventDefault();
-        playBtn.click();
-      }
+    // ── Keyboard ──
+    document.addEventListener('keydown', function (event) {
+      if (event.code !== 'Space' || event.target !== document.body) return;
+      event.preventDefault();
+      playBtn.click();
     });
 
-
     // ── Init ──
-    playerStreamLabel.textContent = currentStream;
+    markActive(tuned);
+    fitTitle(trackTitle.textContent);
+    paintListeners(Number(listenerTotal.textContent) || 0);
+    seedAirBase(airTime.textContent);
     startPolling();
-
-    // Mark first stream chip as active
-    var firstChip = streamList.querySelector('.stream-chip[data-stream="' + currentStream + '"]');
-    if (firstChip) firstChip.classList.add('active');
   })();
   </script>
 </body>

@@ -20,7 +20,7 @@ Funkstrom reads audio files from your configured music directory, transcodes the
 - **Metadata Extraction**: Reads ID3 tags and other metadata from audio files
 - **Circular Buffer**: Smooth continuous playback without gaps
 - **Multiple Clients**: Serve unlimited simultaneous listeners
-- **Web Interface**: Built-in status page and API documentation
+- **Web Interface**: Listener page with the current track and its artwork, a browser player, one row per stream, and API documentation
 - **REST API**: JSON endpoints for status, metadata, and monitoring
 - **Low Resource Usage**: Written in Rust for performance and efficiency
 - **Multiple Format Support**: MP3, FLAC, WAV, OGG, AAC, M4A, OPUS, WMA
