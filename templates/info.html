@@ -410,8 +410,7 @@
 
     /* Between tracks / before the first one the endpoint returns empty fields;
        the panel states the condition instead of collapsing into a hole. */
-    .track-title:empty::before {
-      content: "Awaiting track";
+    .track-title.is-placeholder {
       color: var(--bone-faint);
       font-size: var(--fs-display-compact);
       letter-spacing: 0.01em;
@@ -520,8 +519,8 @@
       flex-direction: column;
       gap: 5px;
       min-width: 172px;
-      flex: 1 1 172px;
-      max-width: 268px;
+      flex: 1 1 240px;
+      max-width: 460px;
     }
 
     .fader-head {
@@ -558,16 +557,16 @@
     .fader-input::-webkit-slider-thumb {
       -webkit-appearance: none;
       appearance: none;
-      width: 9px;
-      height: 20px;
-      margin-top: -8px;
+      width: 12px;
+      height: 24px;
+      margin-top: -10px;
       background: var(--bone);
       border: 1px solid var(--groove);
       border-radius: 1px;
     }
     .fader-input::-moz-range-thumb {
-      width: 9px;
-      height: 20px;
+      width: 12px;
+      height: 24px;
       background: var(--bone);
       border: 1px solid var(--groove);
       border-radius: 1px;
@@ -736,7 +735,7 @@
       white-space: nowrap;
       text-decoration: none;
       border-bottom: 1px solid var(--edge-hi);
-      padding-bottom: 1px;
+      padding: 3px 0;
       transition: color 0.18s ease-out, border-color 0.18s ease-out;
     }
     .band-url:hover { color: var(--bone); border-bottom-color: var(--amber-deep); }
@@ -757,6 +756,7 @@
     }
     .band-copy:hover { color: var(--bone); border-color: var(--bone-faint); }
     .band-copy.copied { color: var(--amber); border-color: var(--amber-deep); }
+    .band-copy.failed { color: var(--alarm); border-color: var(--alarm); }
 
     /* ── Footer ── */
     .foot {
@@ -835,7 +835,12 @@
       .col-band { flex: 1 1 100%; }
       .col-rate, .col-listen, .col-buffer { flex: 0 0 auto; }
       .col-url { flex: 1 1 100%; order: 6; }
-      .band-copy { flex: 0 0 auto; padding: 7px 12px; }
+      .band-copy { flex: 0 0 auto; order: 7; min-height: 44px; padding: 12px 14px; }
+      .band-key { min-height: 44px; }
+      .band-url { min-height: 44px; display: flex; align-items: center; }
+      /* On a phone the PLAY key stays the only loud object; the tuned band
+         reads from its lit lamp and amber name. */
+      .band-key.active { background: var(--rail); border-color: var(--edge-hi); }
     }
 
     @media (min-width: 901px) {
@@ -876,12 +881,14 @@
         padding: 14px var(--pad);
         align-items: center;
       }
-      .well { max-width: min(100%, 46vh); margin-inline: auto; }
+      /* Capped by the room the transport needs above the fold, not by raw
+         viewport height: the phone's job is one tap on PLAY. */
+      .well { max-width: min(100%, 32vh); margin-inline: auto; }
       .well-fallback svg { width: 76%; }
-      .bands-note { display: none; }
       .transport { gap: 14px; }
       .key { min-width: 118px; padding: 12px 16px 10px; }
       .fader { flex-basis: 124px; }
+      .fader-input { height: 44px; }
     }
 
     @media (max-width: 420px) {
@@ -1028,7 +1035,7 @@
           <span class="col-listen">Listeners</span>
           <span class="col-buffer">Buffer</span>
           <span class="col-url">Stream URL</span>
-          <span class="col-link">Link</span>
+          <span class="col-link">Copy</span>
         </div>
 
         <div id="bandList">
@@ -1042,9 +1049,9 @@
               </button>
               <span class="band-plain">{{ stream.name }}<span class="band-codec">{{ stream.format }}</span></span>
             </div>
-            <span class="band-value col-rate" data-rate>{{ stream.bitrate }} <span class="unit">kbps</span></span>
-            <span class="col-listen band-value"><span class="num" data-listeners>{{ stream.listeners }}</span> <span class="unit">listening</span></span>
-            <span class="col-buffer band-value" data-buffer>—</span>
+            <span class="band-value col-rate" data-rate role="text" aria-label="{{ stream.bitrate }} kilobits per second">{{ stream.bitrate }} <span class="unit">kbps</span></span>
+            <span class="col-listen band-value" role="text" aria-label="{{ stream.listeners }} listeners"><span class="num" data-listeners>{{ stream.listeners }}</span> <span class="unit">listening</span></span>
+            <span class="col-buffer band-value" data-buffer role="text" aria-label="encoder state unknown">—</span>
             <a class="band-url col-url" href="{{ stream.url }}" target="_blank" rel="noopener">{{ stream.url }}</a>
             <button type="button" class="band-copy col-link" data-url="{{ stream.url }}" aria-label="Copy {{ stream.name }} stream URL">Copy</button>
           </div>
@@ -1057,7 +1064,7 @@
       <nav class="foot-links" aria-label="Server endpoints">
         <a class="foot-link" href="/status">Status</a>
         <a class="foot-link" href="/current">Track</a>
-        <a class="foot-link" href="/docs">API</a>
+        <a class="foot-link" href="/api-docs">API</a>
       </nav>
       <div class="foot-meta">
         <span>{{ public_url }}</span>
@@ -1098,6 +1105,7 @@
     // re-download artwork it already has.
     var lastTrackKey = [trackArtist.textContent, trackTitle.textContent, trackAlbum.textContent].join('\u0000');
     var pollTimer = null;
+    var pollFailures = 0;
     var airTimer = null;
     var airBase = null;
     var meterBuilt = false;
@@ -1106,9 +1114,13 @@
       if (el && el.textContent !== value) el.textContent = value;
     }
 
-    // Long titles step down a size rather than filling the panel with type.
-    function fitTitle(text) {
-      trackTitle.classList.toggle('is-long', text.length > 32);
+    // Long titles step down a size rather than filling the panel with type; an
+    // empty readout says so in real text, not generated content.
+    function paintTitle(text) {
+      var placeholder = text.length === 0;
+      trackTitle.classList.toggle('is-placeholder', placeholder);
+      trackTitle.classList.toggle('is-long', !placeholder && text.length > 32);
+      setText(trackTitle, placeholder ? 'Awaiting track' : text);
     }
 
     function pad2(n) {
@@ -1234,28 +1246,43 @@
       }
     }
 
-    function switchStream(name) {
-      if (name === tuned) {
-        if (!playing) playStream();
-        return;
-      }
+    // Every band key does the same thing: tune to that band and start it. The
+    // tap is the gesture, so the browser allows playback either way.
+    function switchStream(name, startPlayback) {
+      if (startPlayback === undefined) startPlayback = true;
 
-      tuned = name;
       var row = rowFor(name);
-      var wasPlaying = playing;
+      if (!row) return;
 
-      audio.pause();
-      source.src = '/' + name;
-      if (row) {
+      var changed = name !== tuned;
+      tuned = name;
+
+      if (changed) {
+        audio.pause();
+        source.src = '/' + name;
         source.type = row.querySelector('.band-key').getAttribute('data-mime') || source.type;
         setText(playerStreamLabel, name);
         setText(playerBitrate, row.getAttribute('data-bitrate'));
+        audio.load();
       }
-      audio.load();
       markActive(name);
       setAir(true);
+      rememberBand(name);
 
-      if (wasPlaying) playStream();
+      if (startPlayback) playStream();
+    }
+
+    // The receiver keeps its band across reloads; without this a reload snaps
+    // back to whichever stream the server lists first.
+    function rememberBand(name) {
+      try { localStorage.setItem('funkstrom-band', name); } catch (e) { /* storage can be blocked */ }
+    }
+
+    function restoreBand() {
+      try {
+        var saved = localStorage.getItem('funkstrom-band');
+        if (saved && saved !== tuned && rowFor(saved)) switchStream(saved, false);
+      } catch (e) { /* storage can be blocked */ }
     }
 
     bandList.addEventListener('click', function (event) {
@@ -1269,32 +1296,51 @@
     });
 
     // ── Copy ──
+    // Confirmation waits for the write to succeed: a false "Copied" leaves the
+    // previous clipboard contents and sends the listener off with the wrong URL.
     function copyUrl(button) {
       var label = button.getAttribute('aria-label');
-      copyToClipboard(button.getAttribute('data-url'));
-      setText(button, 'Copied');
-      button.setAttribute('aria-label', 'Stream URL copied');
-      button.classList.add('copied');
-      setTimeout(function () {
-        setText(button, 'Copy');
-        button.setAttribute('aria-label', label);
-        button.classList.remove('copied');
-      }, 2000);
+      copyToClipboard(button.getAttribute('data-url')).then(function (ok) {
+        if (ok) {
+          setText(button, 'Copied');
+          button.classList.add('copied');
+          button.setAttribute('aria-label', 'Stream URL copied');
+        } else {
+          setText(button, 'Copy failed');
+          button.classList.add('failed');
+          button.setAttribute('aria-label', 'Copy failed, select the URL and copy it manually');
+          showError('Clipboard blocked. Select the URL and press Ctrl or Cmd + C.');
+        }
+        setTimeout(function () {
+          setText(button, 'Copy');
+          button.classList.remove('copied', 'failed');
+          button.setAttribute('aria-label', label);
+          if (ok) showError('');
+        }, ok ? 2000 : 5000);
+      });
     }
 
     function copyToClipboard(text) {
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(text).catch(function () { /* ignored */ });
-        return;
+      if (navigator.clipboard && navigator.clipboard.writeText && window.isSecureContext) {
+        return navigator.clipboard.writeText(text).then(
+          function () { return true; },
+          function () { return legacyCopy(text); }
+        );
       }
+      return Promise.resolve(legacyCopy(text));
+    }
+
+    function legacyCopy(text) {
       var field = document.createElement('textarea');
       field.value = text;
       field.style.position = 'fixed';
       field.style.opacity = '0';
       document.body.appendChild(field);
       field.select();
-      try { document.execCommand('copy'); } catch (e) { /* ignored */ }
+      var copied = false;
+      try { copied = document.execCommand('copy'); } catch (e) { copied = false; }
       document.body.removeChild(field);
+      return copied;
     }
 
     // ── Listener meter ──
@@ -1386,10 +1432,11 @@
           var artist = data.artist || '';
           var album = data.album || '';
 
-          setText(trackTitle, title);
+          paintTitle(title);
           setText(trackArtist, artist);
           setText(trackAlbum, album);
-          fitTitle(title);
+          if (playerState.textContent === 'Server silent') setState('');
+          pollFailures = 0;
 
           var key = [artist, title, album].join('\u0000');
           if (key !== lastTrackKey) {
@@ -1400,7 +1447,13 @@
           var nowPlaying = artist && title ? artist + ' — ' + title : (title || artist);
           document.title = nowPlaying ? nowPlaying + ' / Funkstrom' : baseTitle;
         })
-        .catch(function (e) { console.warn('/current poll failed:', e); });
+        .catch(function (e) {
+          pollFailures++;
+          // The station's own timeline keeps ticking, so say the readout is stale
+          // rather than letting an old title pass as current.
+          if (pollFailures >= 2) setState('Server silent');
+          console.warn('/current poll failed:', e);
+        });
     }
 
     function pollStatus() {
@@ -1469,7 +1522,8 @@
 
     // ── Init ──
     markActive(tuned);
-    fitTitle(trackTitle.textContent);
+    paintTitle(trackTitle.textContent === 'Awaiting track' ? '' : trackTitle.textContent);
+    restoreBand();
     paintListeners(Number(listenerTotal.textContent) || 0);
     seedAirBase(airTime.textContent);
     startPolling();
