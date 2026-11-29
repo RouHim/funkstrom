@@ -31,6 +31,16 @@ pub(crate) fn get_muxer_for_format(format: &str) -> &str {
     }
 }
 
+/// HTTP `Content-Type` for a stream in the given format.
+pub(crate) fn get_mime_type_for_format(format: &str) -> &'static str {
+    match format {
+        "aac" => "audio/aac",
+        "vorbis" | "ogg" | "opus" => "audio/ogg",
+        "flac" => "audio/flac",
+        _ => "audio/mpeg",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -103,5 +113,32 @@ mod tests {
     #[test]
     fn given_unknown_format_when_getting_muxer_then_returns_default_mp3() {
         assert_eq!(get_muxer_for_format("unknown"), "mp3");
+    }
+
+    #[test]
+    fn given_mp3_format_when_getting_mime_type_then_returns_audio_mpeg() {
+        assert_eq!(get_mime_type_for_format("mp3"), "audio/mpeg");
+    }
+
+    #[test]
+    fn given_aac_format_when_getting_mime_type_then_returns_audio_aac() {
+        assert_eq!(get_mime_type_for_format("aac"), "audio/aac");
+    }
+
+    #[test]
+    fn given_ogg_family_formats_when_getting_mime_type_then_returns_audio_ogg() {
+        for format in ["ogg", "opus", "vorbis"] {
+            assert_eq!(get_mime_type_for_format(format), "audio/ogg", "{format}");
+        }
+    }
+
+    #[test]
+    fn given_flac_format_when_getting_mime_type_then_returns_audio_flac() {
+        assert_eq!(get_mime_type_for_format("flac"), "audio/flac");
+    }
+
+    #[test]
+    fn given_unknown_format_when_getting_mime_type_then_returns_audio_mpeg() {
+        assert_eq!(get_mime_type_for_format("unknown"), "audio/mpeg");
     }
 }

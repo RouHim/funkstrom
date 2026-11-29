@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 
@@ -8,7 +8,9 @@ pub struct Config {
     pub server: ServerConfig,
     pub library: LibraryConfig,
     pub station: StationConfig,
-    pub stream: HashMap<String, StreamConfig>,
+    /// Keyed by name: a sorted map keeps stream startup order, the info page's
+    /// default player stream, and the startup log stable across restarts.
+    pub stream: BTreeMap<String, StreamConfig>,
     pub schedule: Option<ScheduleConfig>,
 }
 
@@ -194,7 +196,7 @@ impl Config {
 
 impl Default for Config {
     fn default() -> Self {
-        let mut streams = HashMap::new();
+        let mut streams = BTreeMap::new();
         streams.insert(
             "default".to_string(),
             StreamConfig {
@@ -714,5 +716,50 @@ enabled = true
 "#;
         let config: Config = toml::from_str(toml_content).unwrap();
         assert_eq!(config.server.public_url, None);
+    }
+
+    #[test]
+    fn given_streams_declared_out_of_order_when_parsed_then_iteration_order_is_alphabetical() {
+        let toml_content = r#"
+[server]
+port = 8284
+
+[library]
+music_directory = "/music"
+shuffle = true
+repeat = true
+
+[station]
+name = "Test Radio"
+description = "Test Description"
+genre = "Test"
+
+[stream.zeta]
+bitrate = 128
+format = "mp3"
+sample_rate = 44100
+channels = 2
+enabled = true
+
+[stream.alpha]
+bitrate = 320
+format = "mp3"
+sample_rate = 48000
+channels = 2
+enabled = true
+
+[stream.mike]
+bitrate = 160
+format = "ogg"
+sample_rate = 48000
+channels = 2
+enabled = true
+"#;
+        let config: Config = toml::from_str(toml_content).unwrap();
+
+        // The first stream becomes the page's default player and the lead band
+        // row, so the order must not depend on hash iteration.
+        let order: Vec<&str> = config.stream.keys().map(String::as_str).collect();
+        assert_eq!(order, ["alpha", "mike", "zeta"]);
     }
 }
