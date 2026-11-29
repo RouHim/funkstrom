@@ -1,0 +1,647 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#161917">
+  <title>API / Funkstrom</title>
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="preload" href="/archivo.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" type="text/css" href="/api-docs/swagger-ui.css">
+  <style>
+    @font-face {
+      font-family: 'Archivo';
+      src: url('/archivo.woff2') format('woff2');
+      font-weight: 400 700;
+      font-style: normal;
+      font-display: swap;
+    }
+
+    :root {
+      color-scheme: dark;
+      --ground: #161917;
+      --panel: #1b1f1c;
+      --rail: #222723;
+      --well: #0e1110;
+      --groove: #0c0f0d;
+      --edge: #2e342f;
+      --edge-hi: #3d453e;
+      --bone: #e9e5d9;
+      --bone-dim: #a2a79a;
+      --bone-faint: #8d9386;
+      --amber: #ffb020;
+      --amber-deep: #b26e06;
+      --alarm: #ff6a4d;
+      --sans: 'Archivo', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+      --mono: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+      --pad: 24px;
+      --label-size: 0.6875rem;
+      --sheen: rgb(255 255 255 / 0.035);
+      --veil: rgb(0 0 0 / 0.24);
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+
+    html {
+      font-size: 16px;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+      scrollbar-color: var(--edge-hi) var(--ground);
+      scrollbar-width: thin;
+    }
+
+    body {
+      margin: 0;
+      background: var(--ground);
+      color: var(--bone);
+      font-family: var(--sans);
+      line-height: 1.5;
+      min-height: 100dvh;
+      caret-color: var(--amber);
+    }
+
+    ::selection { background: var(--amber); color: var(--well); }
+    ::-webkit-scrollbar { width: 10px; height: 10px; }
+    ::-webkit-scrollbar-track { background: var(--ground); }
+    ::-webkit-scrollbar-thumb { background: var(--edge); border: 2px solid var(--ground); }
+    ::-webkit-scrollbar-thumb:hover { background: var(--edge-hi); }
+
+    a { color: var(--bone-dim); }
+    a:hover { color: var(--amber); }
+    :focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
+
+    .fascia {
+      max-width: 1120px;
+      margin: 0 auto;
+      background: var(--panel);
+      border-left: 1px solid var(--edge);
+      border-right: 1px solid var(--edge);
+      display: flex;
+      flex-direction: column;
+      min-height: 100dvh;
+    }
+
+    .rail {
+      display: flex;
+      align-items: center;
+      gap: 22px;
+      padding: 13px var(--pad);
+      background: var(--rail);
+      border-bottom: 1px solid var(--groove);
+      box-shadow: inset 0 1px 0 var(--sheen), 0 1px 0 var(--sheen);
+      flex-wrap: wrap;
+    }
+
+    .brand { display: flex; align-items: center; gap: 11px; color: var(--bone); }
+
+    .brand-word {
+      font-size: 0.9375rem;
+      font-weight: 700;
+      letter-spacing: 0.22em;
+      text-transform: uppercase;
+      line-height: 1;
+    }
+
+    .tag {
+      font-size: var(--label-size);
+      font-weight: 600;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: var(--bone-dim);
+      padding: 5px 9px;
+      border: 1px solid var(--edge-hi);
+      background: var(--veil);
+    }
+
+    .rail-spacer { flex: 1 1 0; min-width: 0; }
+
+    .rail-links { display: flex; gap: 20px; flex-wrap: wrap; }
+
+    .rail-link {
+      font-size: 0.75rem;
+      font-weight: 600;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      color: var(--bone-dim);
+      text-decoration: none;
+      padding: 6px 0 4px;
+      border-bottom: 1px solid var(--edge-hi);
+      transition: color 0.18s ease-out, border-color 0.18s ease-out;
+    }
+    .rail-link:hover { color: var(--amber); border-bottom-color: var(--amber-deep); }
+
+    .plate {
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+      padding: 10px var(--pad);
+      border-bottom: 1px solid var(--groove);
+      box-shadow: 0 1px 0 var(--sheen);
+      flex-wrap: wrap;
+      row-gap: 4px;
+    }
+
+    .sr-only {
+      position: absolute;
+      width: 1px; height: 1px;
+      margin: -1px; padding: 0;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+      border: 0;
+    }
+
+    .label {
+      font-size: var(--label-size);
+      font-weight: 600;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: var(--bone-dim);
+      white-space: nowrap;
+    }
+
+    .plate-name {
+      font-size: 0.875rem;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      color: var(--bone);
+    }
+
+    .plate-dot { width: 3px; height: 3px; background: var(--edge-hi); align-self: center; }
+
+    .plate-spec {
+      font-family: var(--mono);
+      font-size: 0.75rem;
+      color: var(--bone-dim);
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .bay-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 14px;
+      padding: 7px var(--pad);
+      background: var(--rail);
+      border-bottom: 1px solid var(--groove);
+      box-shadow: 0 1px 0 var(--sheen);
+      flex-wrap: wrap;
+    }
+
+    .bay-note { margin: 0; font-size: 0.75rem; color: var(--bone-dim); }
+
+    #swagger-ui { padding: 8px var(--pad) 24px; }
+
+    .foot {
+      margin-top: auto;
+      padding: 18px var(--pad) 22px;
+      border-top: 1px solid var(--groove);
+      box-shadow: inset 0 1px 0 var(--sheen);
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 16px;
+      flex-wrap: wrap;
+      row-gap: 10px;
+    }
+
+    .foot-meta {
+      display: flex;
+      gap: 14px;
+      flex-wrap: wrap;
+      font-family: var(--mono);
+      font-size: 0.6875rem;
+      color: var(--bone-faint);
+    }
+
+    /* ── Swagger UI, set into the fascia ──
+       The vendored sheet paints a light theme in its own greys; every rule
+       below re-inks it with the page's tokens and keeps its layout intact. */
+    .swagger-ui,
+    .swagger-ui .info .title,
+    .swagger-ui .opblock-tag,
+    .swagger-ui .opblock .opblock-summary-description,
+    .swagger-ui .opblock-description-wrapper p,
+    .swagger-ui .tab li,
+    .swagger-ui table thead tr th,
+    .swagger-ui .parameter__name,
+    .swagger-ui .parameter__type,
+    .swagger-ui .prop-type,
+    .swagger-ui .model-title,
+    .swagger-ui .model,
+    .swagger-ui .btn,
+    .swagger-ui select,
+    .swagger-ui input[type="text"],
+    .swagger-ui textarea {
+      font-family: var(--sans);
+    }
+
+    .swagger-ui { color: var(--bone); }
+    .swagger-ui a { color: var(--amber); }
+    .swagger-ui a:hover { color: var(--bone); }
+
+    .swagger-ui .info { margin: 24px 0 8px; }
+    .swagger-ui .info .title {
+      font-size: clamp(1.5rem, 3vw, 2.25rem);
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      color: var(--bone);
+    }
+    .swagger-ui .info .title small,
+    .swagger-ui .info .title small pre {
+      background: var(--well);
+      color: var(--bone-dim);
+      border: 1px solid var(--edge);
+      border-radius: 3px;
+      padding: 2px 6px;
+      vertical-align: middle;
+      }
+    .swagger-ui .info .title small.version-stamp { background: var(--amber); color: var(--well); border-color: var(--amber-deep); }
+    .swagger-ui .info .title small.version-stamp pre { background: transparent; border: 0; color: var(--well); }
+    .swagger-ui .servers > label select,
+    .swagger-ui .scheme-container .servers { border-radius: 3px; }
+    .swagger-ui .info p,
+    .swagger-ui .info li,
+    .swagger-ui .info a { color: var(--bone-dim); font-size: 0.875rem; }
+    .swagger-ui .info .base-url,
+    .swagger-ui .info .title .base-url { color: var(--bone-faint); font-family: var(--mono); font-size: 0.75rem; }
+
+    .swagger-ui .scheme-container {
+      background: transparent;
+      box-shadow: none;
+      border-bottom: 1px solid var(--groove);
+      padding: 12px 0;
+      margin: 0 0 8px;
+    }
+
+    .swagger-ui .opblock-tag {
+      font-size: 1.125rem;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+      color: var(--bone);
+      border-bottom: 1px solid var(--edge);
+      padding: 14px 0 10px;
+    }
+    .swagger-ui .opblock-tag:hover { background: transparent; }
+    .swagger-ui .opblock-tag small { color: var(--bone-dim); font-size: 0.8125rem; }
+    .swagger-ui .opblock-tag svg { fill: var(--bone-dim); }
+
+    .swagger-ui .opblock {
+      margin: 0 0 10px;
+      border: 1px solid var(--edge);
+      border-radius: 3px;
+      background: transparent;
+      box-shadow: none;
+    }
+    .swagger-ui .opblock .opblock-summary { border-bottom: 1px solid var(--groove); padding: 6px 10px; }
+    .swagger-ui .opblock .opblock-summary:hover { background: rgb(255 255 255 / 0.03); }
+    .swagger-ui .opblock .opblock-summary-method {
+      background: var(--rail);
+      color: var(--bone);
+      border: 1px solid var(--edge-hi);
+      border-radius: 3px;
+      font-family: var(--sans);
+      font-size: 0.6875rem;
+      font-weight: 700;
+      letter-spacing: 0.14em;
+      text-shadow: none;
+      min-width: 76px;
+      padding: 6px 0;
+    }
+    .swagger-ui .opblock .opblock-summary-path,
+    .swagger-ui .opblock .opblock-summary-path a,
+    .swagger-ui .opblock .opblock-summary-path__deprecated {
+      font-family: var(--mono);
+      font-size: 0.8125rem;
+      color: var(--bone);
+    }
+    .swagger-ui .opblock .opblock-summary-description { color: var(--bone-dim); font-size: 0.8125rem; }
+    .swagger-ui .opblock .opblock-summary-control:focus { outline: 2px solid var(--amber); }
+    .swagger-ui .opblock .opblock-summary svg { fill: var(--bone-dim); }
+
+    /* Methods keep one hue each, drawn from the page's three signal colours.
+       The vendored sheet carries four-class selectors here, so the method
+       backgrounds have to be re-declared at the same weight to win. */
+    .swagger-ui .opblock.opblock-get,
+    .swagger-ui .opblock.opblock-put,
+    .swagger-ui .opblock.opblock-post,
+    .swagger-ui .opblock.opblock-delete,
+    .swagger-ui .opblock.opblock-patch,
+    .swagger-ui .opblock.opblock-head,
+    .swagger-ui .opblock.opblock-options {
+      background: transparent;
+      border-color: var(--edge);
+    }
+    .swagger-ui .opblock.opblock-get .opblock-summary-method,
+    .swagger-ui .opblock.opblock-put .opblock-summary-method,
+    .swagger-ui .opblock.opblock-post .opblock-summary-method,
+    .swagger-ui .opblock.opblock-delete .opblock-summary-method,
+    .swagger-ui .opblock.opblock-patch .opblock-summary-method,
+    .swagger-ui .opblock.opblock-head .opblock-summary-method,
+    .swagger-ui .opblock.opblock-options .opblock-summary-method {
+      background: var(--rail);
+      color: var(--bone);
+      border: 1px solid var(--edge-hi);
+      text-shadow: none;
+    }
+    .swagger-ui .opblock.opblock-get .opblock-summary-method { color: var(--amber); border-color: var(--amber-deep); }
+    .swagger-ui .opblock.opblock-delete .opblock-summary-method { color: var(--alarm); border-color: var(--alarm); }
+
+    /* The description block is rendered markdown (`.renderedMarkdown` in this
+       bundle); the vendored sheet colours its headings and code light. */
+    .swagger-ui .renderedMarkdown h1,
+    .swagger-ui .renderedMarkdown h2,
+    .swagger-ui .renderedMarkdown h3,
+    .swagger-ui .renderedMarkdown h4,
+    .swagger-ui .renderedMarkdown h5,
+    .swagger-ui .renderedMarkdown h6 { color: var(--bone); letter-spacing: 0.01em; }
+    .swagger-ui .renderedMarkdown p,
+    .swagger-ui .renderedMarkdown li,
+    .swagger-ui .renderedMarkdown dd,
+    .swagger-ui .renderedMarkdown dt { color: var(--bone-dim); }
+    .swagger-ui .renderedMarkdown strong { color: var(--bone); }
+    .swagger-ui .renderedMarkdown code,
+    .swagger-ui .renderedMarkdown pre {
+      background: var(--well);
+      border: 1px solid var(--edge);
+      color: var(--bone-dim);
+      font-family: var(--mono);
+    }
+    .swagger-ui .renderedMarkdown pre { padding: 10px 12px; }
+    /* Long URLs and code spans must break rather than force the page sideways
+       at 320px or with the root font doubled. */
+    .swagger-ui .renderedMarkdown p,
+    .swagger-ui .renderedMarkdown li,
+    .swagger-ui .renderedMarkdown dd,
+    .swagger-ui .renderedMarkdown code,
+    .swagger-ui .renderedMarkdown a { overflow-wrap: break-word; }
+    .swagger-ui .renderedMarkdown pre code { border: 0; background: transparent; color: var(--bone); }
+
+    .swagger-ui .opblock-body { background: transparent; }
+
+    /* Swagger's expanded-operation chrome ships as white utility surfaces. */
+    .swagger-ui .opblock .opblock-section-header {
+      background: var(--rail);
+      border: 1px solid var(--edge);
+      border-radius: 3px;
+      box-shadow: none;
+    }
+    .swagger-ui .opblock .opblock-section-header h4,
+    .swagger-ui .opblock .opblock-section-header > label,
+    .swagger-ui .opblock .opblock-section-header > label > span { color: var(--bone); }
+    .swagger-ui .opblock-section,
+    .swagger-ui .parameters-container,
+    .swagger-ui .responses-wrapper,
+    .swagger-ui .responses-inner,
+    .swagger-ui .request-body,
+    .swagger-ui .request-body__inner { background: transparent; }
+    .swagger-ui .opblock-body table,
+    .swagger-ui .opblock-body th,
+    .swagger-ui .opblock-body td,
+    .swagger-ui .opblock-body .model-example,
+    .swagger-ui .opblock-body .example { border-color: var(--edge); }
+    .swagger-ui .opblock-body pre.microlight { background: var(--well); color: var(--bone-dim); border-radius: 3px; }
+    .swagger-ui .opblock-body .example__section-header { color: var(--bone-dim); }
+    /* Content-type chips and the schemas frame carry Swagger's own borders. */
+    /* The bundle paints the chosen content type with an inline green border,
+       which no external sheet can outrank without !important. This is the only
+       one in this file, and it is scoped to that single widget. */
+    .swagger-ui .content-type {
+      border: 1px solid var(--edge-hi) !important;
+      color: var(--bone-dim);
+      background: var(--rail);
+      border-radius: 3px;
+    }
+    .swagger-ui .models,
+    .swagger-ui .models.is-open,
+    .swagger-ui .models-control { border-color: var(--edge); }
+    .swagger-ui .opblock-body .example .example__section pre { background: var(--well); }
+    .swagger-ui .opblock-description-wrapper,
+    .swagger-ui .opblock-external-docs-wrapper,
+    .swagger-ui .opblock-title_normal {
+      padding: 10px 0;
+      background: transparent;
+    }
+    .swagger-ui .opblock-description-wrapper p,
+    .swagger-ui .opblock-external-docs-wrapper p,
+    .swagger-ui .opblock-title_normal p { color: var(--bone-dim); font-size: 0.8125rem; }
+
+    .swagger-ui .responses-inner { padding: 12px 0; }
+    .swagger-ui .responses-inner h4,
+    .swagger-ui .responses-inner h5 { color: var(--bone); font-size: 0.75rem; letter-spacing: 0.14em; text-transform: uppercase; }
+    .swagger-ui .response-col_status { color: var(--bone); font-family: var(--mono); font-size: 0.8125rem; }
+    .swagger-ui .response-col_links { color: var(--bone-dim); }
+
+    .swagger-ui table thead tr th,
+    .swagger-ui table tbody tr td { border-color: var(--edge); color: var(--bone-dim); font-size: 0.8125rem; }
+    .swagger-ui table thead tr th { color: var(--bone-faint); font-size: 0.625rem; letter-spacing: 0.14em; text-transform: uppercase; }
+    .swagger-ui .parameter__name { color: var(--bone); font-size: 0.8125rem; }
+    .swagger-ui .parameter__name.required span { color: var(--alarm); }
+    .swagger-ui .parameter__type { color: var(--bone-faint); font-family: var(--mono); font-size: 0.75rem; }
+    .swagger-ui .parameter__in { color: var(--bone-faint); font-size: 0.6875rem; }
+
+    .swagger-ui .highlight-code,
+    .swagger-ui .highlight-code > .microlight,
+    .swagger-ui .model-example,
+    .swagger-ui .model-box,
+    .swagger-ui .models,
+    .swagger-ui .model-container {
+      background: var(--well);
+      border: 1px solid var(--edge);
+      border-radius: 3px;
+    }
+    .swagger-ui .highlight-code > .microlight,
+    .swagger-ui .microlight { font-family: var(--mono); font-size: 0.75rem; color: var(--bone-dim); }
+    .swagger-ui .model-title, .swagger-ui .model { color: var(--bone); font-size: 0.8125rem; }
+    .swagger-ui .model-toggle:after { background-color: var(--bone-dim); }
+    .swagger-ui .models { border: 0; background: transparent; }
+    .swagger-ui section.models { border-top: 1px solid var(--edge); margin-top: 20px; }
+    .swagger-ui section.models h4 { color: var(--bone); font-size: 0.875rem; letter-spacing: 0.14em; text-transform: uppercase; }
+    .swagger-ui section.models .model-container { background: var(--well); }
+    .swagger-ui .prop-type { color: var(--bone-faint); }
+
+    .swagger-ui .btn {
+      background: var(--rail);
+      border: 1px solid var(--edge-hi);
+      border-bottom: 2px solid var(--groove);
+      border-radius: 3px;
+      color: var(--bone);
+      font-size: 0.6875rem;
+      font-weight: 600;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      box-shadow: none;
+      padding: 8px 14px;
+      transition: border-color 0.18s ease-out, color 0.18s ease-out;
+    }
+    .swagger-ui .btn:hover { border-color: var(--bone-faint); color: var(--bone); }
+    .swagger-ui .btn.execute { background: var(--amber); border-color: var(--amber-deep); color: var(--well); }
+    .swagger-ui .btn.execute:hover { background: var(--amber); color: var(--well); }
+    .swagger-ui .btn.authorize { color: var(--amber); border-color: var(--amber-deep); }
+    .swagger-ui .btn.authorize svg { fill: var(--amber); }
+    .swagger-ui .btn.cancel { color: var(--alarm); border-color: var(--alarm); }
+
+    .swagger-ui select,
+    .swagger-ui input[type="text"],
+    .swagger-ui input[type="email"],
+    .swagger-ui input[type="file"],
+    .swagger-ui textarea {
+      background: var(--well);
+      border: 1px solid var(--edge-hi);
+      border-radius: 3px;
+      color: var(--bone);
+      font-size: 0.8125rem;
+      box-shadow: none;
+      padding: 6px 8px;
+    }
+    .swagger-ui select { font-weight: 600; }
+    .swagger-ui .filter .operation-filter-input {
+      border: 1px solid var(--edge-hi);
+      background: var(--well);
+      color: var(--bone);
+      font-family: var(--sans);
+      font-size: 0.8125rem;
+      border-radius: 3px;
+    }
+    .swagger-ui .filter .operation-filter-input::placeholder { color: var(--bone-faint); }
+
+    .swagger-ui .tab li { color: var(--bone-dim); font-size: 0.75rem; letter-spacing: 0.1em; text-transform: uppercase; }
+    .swagger-ui .tab li button.tablinks { color: var(--bone-dim); }
+    .swagger-ui .tab li.active button.tablinks,
+    .swagger-ui .tab li button.tablinks:hover { color: var(--amber); }
+
+    /* Swagger's own controls: give the collapsed rows a real target height and
+       keep wide code or tables scrolling inside the bay, never the page. */
+    .swagger-ui section.models > h4,
+    .swagger-ui .models-control { padding: 6px 0; min-height: 24px; }
+    .swagger-ui .table-container,
+    .swagger-ui table,
+    .swagger-ui pre,
+    .swagger-ui .microlight { max-width: 100%; overflow-x: auto; }
+    .swagger-ui .opblock-summary-path,
+    .swagger-ui .opblock-summary-path a { overflow-wrap: anywhere; padding: 2px 0; }
+    .swagger-ui .responses-table td,
+    .swagger-ui .parameters-col_description { overflow-wrap: anywhere; }
+
+    .swagger-ui .copy-to-clipboard { background: var(--rail); border: 1px solid var(--edge-hi); }
+    .swagger-ui .copy-to-clipboard svg { fill: var(--bone-dim); }
+
+    .swagger-ui .curl-command { padding: 10px 0; }
+    .swagger-ui .loading-container .loading:after { color: var(--bone-dim); }
+
+    @media (max-width: 720px) {
+      :root { --pad: 16px; }
+      .rail { gap: 12px; padding: 11px var(--pad); }
+      .plate-spec { flex: 1 1 100%; }
+      .swagger-ui .opblock .opblock-summary { flex-wrap: wrap; row-gap: 6px; }
+      .swagger-ui .opblock .opblock-summary-method { min-width: 64px; }
+      #swagger-ui { padding: 8px var(--pad) 20px; }
+      .swagger-ui .info .title { font-size: 1.5rem; }
+    }
+  </style>
+</head>
+<body>
+  <div class="fascia">
+    <h1 class="sr-only">Funkstrom API</h1>
+
+    <header class="rail">
+      <div class="brand">
+        <svg width="34" height="29" viewBox="0 0 40 34" fill="none" aria-hidden="true">
+          <g stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M14 9 A6 6 0 0 1 26 9" stroke-width="1.5"/>
+            <path d="M10.5 9 A9.5 9.5 0 0 1 29.5 9" stroke-width="1.5"/>
+            <circle cx="20" cy="9" r="1.7" fill="currentColor" stroke="none"/>
+            <path d="M17.9 31.5 L19.55 12.2 M22.1 31.5 L20.45 12.2" stroke-width="1.2"/>
+            <path d="M16.5 31.5 H23.5" stroke-width="1.4"/>
+            <path d="M17.9 26.6 H22.1 M18.5 21.6 H21.5 M19.1 17 H20.9" stroke-width="1"/>
+          </g>
+        </svg>
+        <span class="brand-word">Funkstrom</span>
+      </div>
+
+      <span class="tag">API</span>
+
+      <div class="rail-spacer"></div>
+
+      <span class="label">{{ version }}</span>
+    </header>
+
+    <div class="plate">
+      <span class="label">Surface</span>
+      <span class="plate-name">OpenAPI</span>
+      <span class="plate-dot" aria-hidden="true"></span>
+      <span class="plate-spec">/api-docs/openapi.yaml</span>
+    </div>
+
+    <div class="bay-head">
+      <h2 class="label">Endpoints</h2>
+      <p class="bay-note">Try it out calls this running server.</p>
+    </div>
+
+    <main id="swagger-ui"></main>
+
+    <footer class="foot">
+      <nav class="rail-links" aria-label="Server endpoints">
+        <a class="rail-link" href="/">Station</a>
+        <a class="rail-link" href="/status">Status</a>
+        <a class="rail-link" href="/current">Track</a>
+      </nav>
+      <div class="foot-meta">
+        <span>OpenAPI 3</span>
+        <span>{{ version }}</span>
+      </div>
+    </footer>
+  </div>
+
+  <script src="/api-docs/swagger-ui-bundle.js"></script>
+  <script>
+    window.onload = function () {
+      window.ui = SwaggerUIBundle({
+        url: "/api-docs/openapi.yaml",
+        dom_id: "#swagger-ui",
+        deepLinking: true,
+        presets: [SwaggerUIBundle.presets.apis],
+        plugins: [SwaggerUIBundle.plugins.DownloadUrl],
+        layout: "BaseLayout",
+        defaultModelsExpandDepth: 1,
+        defaultModelExpandDepth: 1,
+        docExpansion: "list",
+        filter: true,
+        tryItOutEnabled: true,
+        onComplete: labelControls
+      });
+    };
+
+    // The bundle ships icon-only expanders and an unlabelled filter box; name
+    // them from the operation they belong to so screen readers can use them.
+    function labelControls() {
+      document.querySelectorAll("button.expand-operation").forEach(function (button) {
+        if (button.getAttribute("aria-label")) return;
+        var block = button.closest(".opblock");
+        var method = block && block.querySelector(".opblock-summary-method");
+        var path = block && block.querySelector(".opblock-summary-path");
+        var name = ((method && method.textContent) || "Endpoint") + " " + ((path && path.textContent) || "");
+        button.setAttribute("aria-label", (button.getAttribute("aria-expanded") === "true" ? "Collapse " : "Expand ") + name.trim());
+      });
+      document.querySelectorAll(".opblock").forEach(function (block) {
+        var method = block.querySelector(".opblock-summary-method");
+        var path = block.querySelector(".opblock-summary-path");
+        var control = block.querySelector(".opblock-summary-control");
+        var name = ((method && method.textContent) || "Endpoint") + " " + ((path && path.textContent) || "");
+        if (control && !control.getAttribute("aria-label")) control.setAttribute("aria-label", name.trim());
+        block.querySelectorAll("button.expand-operation").forEach(function (button) {
+          if (!button.getAttribute("aria-label")) button.setAttribute("aria-label", "Expand " + name.trim());
+        });
+      });
+      var filter = document.querySelector(".operation-filter-input");
+      if (filter && !filter.getAttribute("aria-label")) filter.setAttribute("aria-label", "Filter endpoints");
+    }
+
+    // onComplete can fire before the last operations mount; label once more after paint.
+    window.addEventListener("load", function () { setTimeout(labelControls, 0); });
+  </script>
+</body>
+</html>

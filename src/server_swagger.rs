@@ -1,5 +1,7 @@
 use warp::{Filter, Reply};
 
+const VERSION: &str = include_str!(concat!(env!("OUT_DIR"), "/version.txt"));
+
 /// Serve the OpenAPI spec at /api-docs/openapi.yaml
 pub fn openapi_spec() -> impl Filter<Extract = impl Reply, Error = warp::Rejection> + Clone {
     warp::path!("api-docs" / "openapi.yaml")
@@ -16,7 +18,11 @@ pub fn swagger_css() -> impl Filter<Extract = impl Reply, Error = warp::Rejectio
         .and(warp::get())
         .map(|| {
             let css = include_str!("../swagger-ui.css").to_owned();
-            warp::reply::with_header(css, "Content-Type", "text/css")
+            warp::reply::with_header(
+                warp::reply::with_header(css, "Content-Type", "text/css"),
+                "Cache-Control",
+                "public, max-age=31536000, immutable",
+            )
         })
 }
 
@@ -26,59 +32,20 @@ pub fn swagger_bundle_js() -> impl Filter<Extract = impl Reply, Error = warp::Re
         .and(warp::get())
         .map(|| {
             let js = include_str!("../swagger-ui-bundle.js").to_owned();
-            warp::reply::with_header(js, "Content-Type", "application/javascript")
+            warp::reply::with_header(
+                warp::reply::with_header(js, "Content-Type", "application/javascript"),
+                "Cache-Control",
+                "public, max-age=31536000, immutable",
+            )
         })
 }
 
-/// Serve the Swagger UI HTML page at /api-docs
+/// Serve the API documentation page at /api-docs: Swagger UI set into the
+/// station page's fascia, so the product has one surface, not two.
 pub fn swagger_ui() -> impl Filter<Extract = impl Reply, Error = warp::Rejection> + Clone {
     warp::path!("api-docs").and(warp::get()).map(|| {
-        let html = r#"<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Funkstrom API Documentation</title>
-    <link rel="stylesheet" type="text/css" href="/api-docs/swagger-ui.css" />
-    <style>
-        body {
-            margin: 0;
-            padding: 0;
-        }
-        .swagger-ui .info {
-            margin: 20px 0;
-        }
-        .swagger-ui .info .title {
-            font-size: 36px;
-            color: #0891b2;
-        }
-    </style>
-</head>
-<body>
-    <div id="swagger-ui"></div>
-    <script src="/api-docs/swagger-ui-bundle.js"></script>
-    <script>
-        window.onload = function() {
-            const ui = SwaggerUIBundle({
-                url: "/api-docs/openapi.yaml",
-                dom_id: '#swagger-ui',
-                deepLinking: true,
-                presets: [SwaggerUIBundle.presets.apis],
-                plugins: [
-                    SwaggerUIBundle.plugins.DownloadUrl
-                ],
-                layout: "BaseLayout",
-                defaultModelsExpandDepth: 1,
-                defaultModelExpandDepth: 1,
-                docExpansion: "list",
-                filter: true,
-                tryItOutEnabled: true
-            });
-            window.ui = ui;
-        };
-    </script>
-</body>
-</html>"#;
-        warp::reply::html(html.to_owned())
+        let html =
+            include_str!("../templates/api-docs.html").replace("{{ version }}", VERSION.trim());
+        warp::reply::html(html)
     })
 }

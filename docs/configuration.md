@@ -698,14 +698,16 @@ Funkstrom exposes several HTTP endpoints for streaming and monitoring.
 
 ### Endpoints
 
-| Endpoint         | Method | Description                               | Content Type                    |
-| ---------------- | ------ | ----------------------------------------- | ------------------------------- |
-| `/<stream_name>` | GET    | Audio stream (e.g., `/high`, `/standard`) | `audio/mpeg`, `audio/aac`, etc. |
-| `/status`        | GET    | Server status and buffer information      | `application/json`              |
-| `/current`       | GET    | Currently playing track metadata          | `application/json`              |
-| `/`              | GET    | Station info page with stream links       | `text/html`                     |
-| `/swagger`       | GET    | Swagger UI for API documentation          | `text/html`                     |
-| `/openapi.json`  | GET    | OpenAPI specification                     | `application/json`              |
+| Endpoint          | Method | Description                               | Content Type                    |
+| ----------------- | ------ | ----------------------------------------- | ------------------------------- |
+| `/<stream_name>`  | GET    | Audio stream (e.g., `/high`, `/standard`) | `audio/mpeg`, `audio/aac`, etc. |
+| `/status`         | GET    | Server status and buffer information      | `application/json`              |
+| `/current`        | GET    | Currently playing track metadata          | `application/json`              |
+| `/cover.jpg`      | GET    | Artwork of the current track, 204 if none | `image/*`                       |
+| `/`               | GET    | Station info page with stream links       | `text/html`                     |
+| `/api-docs`       | GET    | Swagger UI for API documentation          | `text/html`                     |
+| `/api-docs/openapi.yaml` | GET | OpenAPI specification               | `application/x-yaml`            |
+| `/archivo.woff2`  | GET    | The page's typeface, cached immutably     | `font/woff2`                    |
 
 ### Stream Endpoint
 
@@ -801,8 +803,8 @@ The page's typeface (Archivo, SIL Open Font License), embedded in the binary and
 
 ### API Documentation
 
-**Swagger UI:** `GET /swagger`
-**OpenAPI Spec:** `GET /openapi.json`
+**Swagger UI:** `GET /api-docs`
+**OpenAPI Spec:** `GET /api-docs/openapi.yaml`
 
 Interactive API documentation with request/response examples.
 
