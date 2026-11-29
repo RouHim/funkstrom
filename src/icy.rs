@@ -614,6 +614,34 @@ mod tests {
     }
 
     #[test]
+    fn given_real_template_when_rendered_then_nothing_unsubstituted_survives() {
+        let mut active = stream_link("high", 320, "https://radio.example.com/high");
+        active.is_active = true;
+        let ctx = info_page_context_with_streams(vec![
+            active,
+            stream_link("stream", 128, "https://radio.example.com/stream"),
+        ]);
+
+        let rendered = render_info_page(&ctx, include_str!("../templates/info.html"));
+
+        // A typo in the template ships a literal placeholder to every listener;
+        // this is the only check that reads the page the binary actually serves.
+        if let Some(start) = rendered.find("{{") {
+            let leaked: String = rendered[start..].chars().take(24).collect();
+            panic!("unsubstituted placeholder in the served page: {leaked}");
+        }
+        assert!(
+            !rendered.contains("{%"),
+            "unhandled template directive left in the served page"
+        );
+
+        // One band row per stream, and the two strings e2e/test.sh greps for.
+        assert_eq!(rendered.matches("data-stream-name=").count(), 2);
+        assert!(rendered.contains("Funkstrom"));
+        assert!(rendered.contains("Now Playing"));
+    }
+
+    #[test]
     fn given_scalar_placeholders_when_rendering_then_each_substituted_with_context_value() {
         let ctx = info_page_context_with_streams(Vec::new());
         let template =
