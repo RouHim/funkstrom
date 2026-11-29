@@ -4,4 +4,11 @@
 /data
 config.toml
 *_test_*.toml
+./.e2e-tmp.*
 .sisyphus/
+# Impeccable design work: PRODUCT.md, DESIGN.md, .impeccable/design.json and
+# .impeccable/surfaces/ are committed; captures and dev harnesses are not.
+.impeccable/review/
+.impeccable/tools/
+.impeccable/mocks/
+.impeccable/build/

@@ -5,6 +5,16 @@ BASE_URL="http://127.0.0.1:3002"
 PASS=0
 FAIL=0
 
+# Fixtures live in a private directory, so the suite runs even where TMPDIR is
+# absent or not writable (containers, sandboxes, CI).
+WORK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/funkstrom-e2e.XXXXXX" 2>/dev/null) ||
+    WORK_DIR=$(mktemp -d ./.e2e-tmp.XXXXXX)
+trap 'rm -rf "$WORK_DIR"' EXIT
+
+new_file() {
+    mktemp "$WORK_DIR/fixture.XXXXXX"
+}
+
 echo "=== Funkstrom E2E Tests ==="
 echo
 
@@ -58,7 +68,7 @@ fi
 
 # Test 4: Stream returns Icecast headers
 echo "Test 4: Stream returns Icecast headers"
-HEADERS_FILE=$(mktemp)
+HEADERS_FILE=$(new_file)
 timeout 3 curl -s -N "${BASE_URL}/stream" -D "$HEADERS_FILE" -o /dev/null 2>/dev/null || true
 if grep -qi "icy-name" "$HEADERS_FILE"; then
     echo "  ✓ PASS"
@@ -226,7 +236,7 @@ fi
 
 # Test 17: ICY metadata header present when requested
 echo "Test 17: ICY metadata header present when requested"
-HEADERS_FILE=$(mktemp)
+HEADERS_FILE=$(new_file)
 timeout 3 curl -s -N -H "Icy-MetaData: 1" "${BASE_URL}/stream" -D "$HEADERS_FILE" -o /dev/null 2>/dev/null || true
 if grep -qi "icy-metaint: 16000" "$HEADERS_FILE"; then
     echo "  PASS"
@@ -239,7 +249,7 @@ rm -f "$HEADERS_FILE"
 
 # Test 18: ICY metadata header absent when not requested
 echo "Test 18: ICY metadata header absent when not requested"
-HEADERS_FILE=$(mktemp)
+HEADERS_FILE=$(new_file)
 timeout 3 curl -s -N "${BASE_URL}/stream" -D "$HEADERS_FILE" -o /dev/null 2>/dev/null || true
 if grep -qi "icy-metaint" "$HEADERS_FILE"; then
     echo "  FAIL: icy-metaint present without request"
@@ -252,7 +262,7 @@ rm -f "$HEADERS_FILE"
 
 # Test 19: First metadata block at metaint=16000 contains StreamTitle and StreamUrl
 echo "Test 19: First metadata block at metaint=16000 contains StreamTitle and StreamUrl"
-DATA_FILE=$(mktemp)
+DATA_FILE=$(new_file)
 # Need at least 16000 + 1 + N*16 bytes (typically ~16050). 5 sec at 128kbps ≈ 80KB, plenty.
 timeout 5 curl -s -N -H "Icy-MetaData: 1" "${BASE_URL}/stream" -o "$DATA_FILE" 2>/dev/null || true
 # Skip 16000 bytes of audio, read the metadata block count byte at position 16000
@@ -276,7 +286,7 @@ rm -f "$DATA_FILE"
 
 # Test 20: Metadata block injected at metaint boundary (no initial block offset)
 echo "Test 20: Metadata block injected at metaint boundary (16000)"
-DATA_FILE=$(mktemp)
+DATA_FILE=$(new_file)
 timeout 8 curl -s -N -H "Icy-MetaData: 1" "${BASE_URL}/stream" -o "$DATA_FILE" 2>/dev/null || true
 # With no initial block, first metadata boundary is at exactly 16000
 BOUNDARY_POS=16000
@@ -292,7 +302,7 @@ rm -f "$DATA_FILE"
 
 # Test 21: ICY metadata at metaint=16000 matches /current endpoint track info
 echo "Test 21: ICY metadata matches /current endpoint track info"
-DATA_FILE=$(mktemp)
+DATA_FILE=$(new_file)
 timeout 5 curl -s -N -H "Icy-MetaData: 1" "${BASE_URL}/stream" -o "$DATA_FILE" 2>/dev/null || true
 CURRENT_JSON=$(curl -s "${BASE_URL}/current")
 CURRENT_ARTIST=$(echo "$CURRENT_JSON" | jq -r '.artist')
@@ -332,7 +342,7 @@ fi
 
 # Test 23: /cover.jpg returns valid image data when available
 echo "Test 23: /cover.jpg returns valid content"
-COVER_FILE=$(mktemp)
+COVER_FILE=$(new_file)
 curl -s --max-time 5 "${BASE_URL}/cover.jpg" -o "$COVER_FILE"
 COVER_SIZE=$(stat -c%s "$COVER_FILE" 2>/dev/null || echo 0)
 if [ "$COVER_SIZE" -gt 0 ]; then
