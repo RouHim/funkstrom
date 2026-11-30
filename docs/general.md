@@ -266,7 +266,7 @@ A: No, everyone listening to the same stream hears the same broadcast. If you wa
 A: There's no built-in limit, but your network bandwidth is the practical limitation. Each listener uses bandwidth equal to the stream bitrate.
 
 **Q: Can I access this over the internet?**
-A: Yes, but you'll need to configure your router/firewall to forward the port, or use a reverse proxy. Be aware of bandwidth usage.
+A: Yes, but put a TLS-terminating reverse proxy (Caddy, nginx) in front of it. Funkstrom speaks plain HTTP and has no user accounts, so HTTPS, connection limits and any access rules belong in the proxy. Forward only the proxy's port on your router, never the station's port directly, and be aware of bandwidth usage.
 
 **Q: What if my music library changes?**
 A: Restart Funkstrom and it will automatically detect new, changed, or removed files.

@@ -37,6 +37,7 @@
 //! # }
 //! ```
 
+use crate::log_text::log_safe;
 use log::{debug, error, info};
 use serde::{Deserialize, Serialize};
 
@@ -117,7 +118,7 @@ impl HearthisClient {
         let code = status.as_u16();
         if !(200..300).contains(&code) {
             let body = response.body_mut().read_to_string().unwrap_or_default();
-            error!("API error {}: {}", code, body);
+            error!("API error {}: {}", code, log_safe(&body));
             return Err(format!("HTTP {} - {}", code, body).into());
         }
 
@@ -127,10 +128,11 @@ impl HearthisClient {
             return Err("No tracks found in feed".into());
         }
 
-        let track = Self::select_random_track(&tracks);
+        let track = Self::select_random_track(&tracks).ok_or("No playable track in feed")?;
         info!(
             "Selected random track from feed: '{}' by {}",
-            track.title, track.user.username
+            log_safe(&track.title),
+            log_safe(&track.user.username)
         );
 
         Ok(track)
@@ -146,7 +148,9 @@ impl HearthisClient {
                 Ok(track) => {
                     info!(
                         "Selected random '{}' track: '{}' by {}",
-                        genre, track.title, track.user.username
+                        genre,
+                        log_safe(&track.title),
+                        log_safe(&track.user.username)
                     );
                     return Ok(track);
                 }
@@ -184,7 +188,12 @@ impl HearthisClient {
         let code = status.as_u16();
         if !(200..300).contains(&code) {
             let body = response.body_mut().read_to_string().unwrap_or_default();
-            error!("API error {} for genre '{}': {}", code, genre, body);
+            error!(
+                "API error {} for genre '{}': {}",
+                code,
+                genre,
+                log_safe(&body)
+            );
             return Err(format!("HTTP {} - {}", code, body).into());
         }
 
@@ -194,11 +203,33 @@ impl HearthisClient {
             return Err(format!("No tracks found in genre '{}'", genre).into());
         }
 
-        Ok(Self::select_random_track(&tracks))
+        Self::select_random_track(&tracks).ok_or_else(|| {
+            let error: Box<dyn std::error::Error + Send + Sync> =
+                format!("No playable track in genre '{}'", genre).into();
+            error
+        })
     }
-    fn select_random_track(tracks: &[HearthisTrack]) -> HearthisTrack {
-        let index = fastrand::usize(0..tracks.len());
-        tracks[index].clone()
+    /// FFmpeg consumes the liveset URL as a protocol input, so only plain web
+    /// URLs may reach it: a `file:`, `concat:` or `tcp:` URL in a third-party
+    /// API response would read local or internal resources on the station's
+    /// behalf.
+    fn is_streamable_url(url: &str) -> bool {
+        let lower = url.to_ascii_lowercase();
+        (lower.starts_with("http://") || lower.starts_with("https://"))
+            && !lower.chars().any(|c| c.is_whitespace() || c.is_control())
+    }
+
+    fn select_random_track(tracks: &[HearthisTrack]) -> Option<HearthisTrack> {
+        let playable: Vec<&HearthisTrack> = tracks
+            .iter()
+            .filter(|track| Self::is_streamable_url(&track.stream_url))
+            .collect();
+        if playable.is_empty() {
+            return None;
+        }
+
+        let index = fastrand::usize(0..playable.len());
+        Some(playable[index].clone())
     }
 }
 
@@ -233,8 +264,39 @@ mod tests {
             },
         ];
 
-        let track = HearthisClient::select_random_track(&tracks);
+        let track = HearthisClient::select_random_track(&tracks).expect("a playable track");
         assert!(track.id == "1" || track.id == "2");
+    }
+
+    #[test]
+    fn given_only_non_web_urls_when_selecting_random_then_no_track_is_playable() {
+        let track_with_url = |url: &str| HearthisTrack {
+            id: "1".to_string(),
+            title: "Track".to_string(),
+            genre: "House".to_string(),
+            stream_url: url.to_string(),
+            duration: "3600".to_string(),
+            track_type: "Mix".to_string(),
+            user: HearthisUser {
+                username: "DJ".to_string(),
+            },
+        };
+
+        for url in [
+            "file:///etc/passwd",
+            "concat:/tmp/a:/tmp/b",
+            "tcp://127.0.0.1:1234",
+            "http://example.com/a b",
+            "",
+        ] {
+            assert!(
+                !HearthisClient::is_streamable_url(url),
+                "{url} must not reach ffmpeg"
+            );
+        }
+
+        let tracks = vec![track_with_url("file:///etc/passwd")];
+        assert!(HearthisClient::select_random_track(&tracks).is_none());
     }
 
     #[test]

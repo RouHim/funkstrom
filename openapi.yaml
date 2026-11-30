@@ -188,14 +188,14 @@ paths:
                     title: Bohemian Rhapsody
                     artist: Queen
                     album: A Night at the Opera
-                    file_path: /music/queen/bohemian_rhapsody.mp3
+                    file_name: bohemian_rhapsody.mp3
                 withoutTags:
                   summary: Track without tags (filename fallback)
                   value:
                     title: song-2
                     artist: Unknown Artist
                     album: Unknown Album
-                    file_path: /music/song-2.mp3
+                    file_name: song-2.mp3
 
   /cover.jpg:
     get:
@@ -342,7 +342,7 @@ components:
         - title
         - artist
         - album
-        - file_path
+        - file_name
       properties:
         title:
           type: string
@@ -356,10 +356,10 @@ components:
           type: string
           description: Album name (from tags or "Unknown Album")
           example: A Night at the Opera
-        file_path:
+        file_name:
           type: string
-          description: Absolute path to the audio file
-          example: /music/queen/bohemian_rhapsody.mp3
+          description: File name of the audio file (no directory, so the host layout stays private)
+          example: bohemian_rhapsody.mp3
 
   examples:
     ServerOnlineStatus:
@@ -380,4 +380,4 @@ components:
         title: Bohemian Rhapsody
         artist: Queen
         album: A Night at the Opera
-        file_path: /music/queen/bohemian_rhapsody.mp3
+        file_name: bohemian_rhapsody.mp3

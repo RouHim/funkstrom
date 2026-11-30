@@ -116,9 +116,9 @@ METADATA=$(curl -s "${BASE_URL}/current")
 HAS_TITLE=$(echo "$METADATA" | jq -r '.title' | grep -v "null" | wc -l)
 HAS_ARTIST=$(echo "$METADATA" | jq -r '.artist' | grep -v "null" | wc -l)
 HAS_ALBUM=$(echo "$METADATA" | jq -r '.album' | grep -v "null" | wc -l)
-HAS_PATH=$(echo "$METADATA" | jq -r '.file_path' | grep -v "null" | wc -l)
+HAS_FILE=$(echo "$METADATA" | jq -r '.file_name' | grep -v "null" | wc -l)
 
-if [ "$HAS_TITLE" -eq 1 ] && [ "$HAS_ARTIST" -eq 1 ] && [ "$HAS_ALBUM" -eq 1 ] && [ "$HAS_PATH" -eq 1 ]; then
+if [ "$HAS_TITLE" -eq 1 ] && [ "$HAS_ARTIST" -eq 1 ] && [ "$HAS_ALBUM" -eq 1 ] && [ "$HAS_FILE" -eq 1 ]; then
     TITLE=$(echo "$METADATA" | jq -r '.title')
     ARTIST=$(echo "$METADATA" | jq -r '.artist')
     echo "  ✓ PASS (Now Playing: $ARTIST - $TITLE)"

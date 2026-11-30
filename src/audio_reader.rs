@@ -1,5 +1,6 @@
 use crate::hearthis_client::{HearthisClient, HearthisTrack};
 use crate::library_db::LibraryDatabase;
+use crate::log_text::log_safe;
 use crate::playback_director::{PlaybackDirector, TrackInfo};
 use crate::schedule_engine::PlaylistCommand;
 use chrono::Duration;
@@ -147,12 +148,17 @@ impl AudioReader {
                                     Ok(track) => {
                                         info!(
                                             "Fetched liveset: '{}' by {} ({})",
-                                            track.title, track.user.username, track.genre
+                                            log_safe(&track.title),
+                                            log_safe(&track.user.username),
+                                            log_safe(&track.genre)
                                         );
                                         Ok(track)
                                     }
                                     Err(e) => {
-                                        error!("Failed to fetch liveset: {}", e);
+                                        error!(
+                                            "Failed to fetch liveset: {}",
+                                            log_safe(&e.to_string())
+                                        );
                                         Err(format!("API error: {}", e))
                                     }
                                 },
@@ -199,7 +205,9 @@ impl AudioReader {
 
                             info!(
                                 "Applying liveset for program '{}': '{}' by {}",
-                                pending.name, track.title, track.user.username
+                                pending.name,
+                                log_safe(&track.title),
+                                log_safe(&track.user.username)
                             );
                             if let Ok(mut guard) = director.lock() {
                                 guard.replace_playlist(playlist);
@@ -208,7 +216,8 @@ impl AudioReader {
                         Err(e) => {
                             error!(
                                 "Failed to fetch liveset for program '{}': {}. Continuing with current playlist.",
-                                pending.name, e
+                                pending.name,
+                                log_safe(&e)
                             );
                         }
                     }

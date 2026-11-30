@@ -68,7 +68,12 @@ fn build_icy_metadata_block(artist_title: &str, stream_url: Option<&str>) -> Vec
     let len = stream_title.len();
     let blocks = len.div_ceil(16).min(255) as u8;
     let padded_len = blocks as usize * 16;
-    let copy_len = len.min(padded_len);
+    // The cap can land inside a multi-byte character; players would decode the
+    // block as invalid text, so step back to a character boundary.
+    let mut copy_len = len.min(padded_len);
+    while !stream_title.is_char_boundary(copy_len) {
+        copy_len -= 1;
+    }
     let mut block = vec![0u8; 1 + padded_len];
     block[0] = blocks;
     block[1..1 + copy_len].copy_from_slice(&stream_title.as_bytes()[..copy_len]);
@@ -136,6 +141,26 @@ impl IcyWriter {
     }
 }
 
+/// Escape a value for HTML text and quoted-attribute contexts.
+///
+/// Track tags and third-party API responses reach the page as plain strings.
+/// Without escaping, a title carrying markup is stored cross-site scripting on
+/// the public station page.
+fn escape_html(value: &str) -> String {
+    let mut escaped = String::with_capacity(value.len());
+    for character in value.chars() {
+        match character {
+            '&' => escaped.push_str("&amp;"),
+            '<' => escaped.push_str("&lt;"),
+            '>' => escaped.push_str("&gt;"),
+            '"' => escaped.push_str("&quot;"),
+            '\'' => escaped.push_str("&#x27;"),
+            _ => escaped.push(character),
+        }
+    }
+    escaped
+}
+
 /// Render the info page HTML by substituting placeholders in the template via string replacement.
 pub(crate) fn render_info_page(ctx: &InfoPageContext, template: &str) -> String {
     let mut html = template.to_owned();
@@ -155,11 +180,11 @@ pub(crate) fn render_info_page(ctx: &InfoPageContext, template: &str) -> String 
             let aria_pressed = if stream.is_active { "true" } else { "false" };
             replacement.push_str(
                 &inner
-                    .replace("{{ stream.name }}", &stream.name)
+                    .replace("{{ stream.name }}", &escape_html(&stream.name))
                     .replace("{{ stream.bitrate }}", &stream.bitrate.to_string())
-                    .replace("{{ stream.url }}", &stream.url)
-                    .replace("{{ stream.mime }}", &stream.mime)
-                    .replace("{{ stream.format }}", &stream.format)
+                    .replace("{{ stream.url }}", &escape_html(&stream.url))
+                    .replace("{{ stream.mime }}", &escape_html(&stream.mime))
+                    .replace("{{ stream.format }}", &escape_html(&stream.format))
                     .replace("{{ stream.listeners }}", &stream.listeners.to_string())
                     .replace("{{ stream.active_class }}", active_class)
                     .replace("{{ stream.aria_pressed }}", aria_pressed),
@@ -170,20 +195,23 @@ pub(crate) fn render_info_page(ctx: &InfoPageContext, template: &str) -> String 
         html.replace_range(start..endfor_end, &replacement);
     }
 
-    html.replace("{{ station_name }}", &ctx.station_name)
-        .replace("{{ first_stream }}", &ctx.first_stream)
-        .replace("{{ first_mime }}", &ctx.first_mime)
-        .replace("{{ station_genre }}", &ctx.station_genre)
-        .replace("{{ station_description }}", &ctx.station_description)
-        .replace("{{ track_title }}", &ctx.track_title)
-        .replace("{{ track_artist }}", &ctx.track_artist)
-        .replace("{{ album }}", &ctx.album)
+    html.replace("{{ station_name }}", &escape_html(&ctx.station_name))
+        .replace("{{ first_stream }}", &escape_html(&ctx.first_stream))
+        .replace("{{ first_mime }}", &escape_html(&ctx.first_mime))
+        .replace("{{ station_genre }}", &escape_html(&ctx.station_genre))
+        .replace(
+            "{{ station_description }}",
+            &escape_html(&ctx.station_description),
+        )
+        .replace("{{ track_title }}", &escape_html(&ctx.track_title))
+        .replace("{{ track_artist }}", &escape_html(&ctx.track_artist))
+        .replace("{{ album }}", &escape_html(&ctx.album))
         .replace("{{ bitrate }}", &ctx.bitrate.to_string())
-        .replace("{{ public_url }}", &ctx.public_url)
-        .replace("{{ version }}", &ctx.version)
+        .replace("{{ public_url }}", &escape_html(&ctx.public_url))
+        .replace("{{ version }}", &escape_html(&ctx.version))
         .replace("{{ listeners }}", &ctx.listeners.to_string())
-        .replace("{{ uptime }}", &ctx.uptime)
-        .replace("{{ cover_src }}", &ctx.cover_src)
+        .replace("{{ uptime }}", &escape_html(&ctx.uptime))
+        .replace("{{ cover_src }}", &escape_html(&ctx.cover_src))
 }
 
 #[cfg(test)]
@@ -227,6 +255,24 @@ mod tests {
         let block = build_icy_metadata_block(&long, None);
         assert_eq!(block[0], 255); // clamped
         assert_eq!(block.len(), 1 + 255 * 16); // 4081 bytes
+    }
+
+    #[test]
+    fn given_multibyte_title_past_the_cap_when_building_then_payload_stays_valid_utf8() {
+        // Two-byte characters, so the 4080-byte cap lands inside one of them.
+        let long = "ä".repeat(3000);
+        let block = build_icy_metadata_block(&long, None);
+
+        let payload = &block[1..];
+        let text_end = payload
+            .iter()
+            .rposition(|byte| *byte != 0)
+            .map(|index| index + 1)
+            .unwrap_or(0);
+        assert!(
+            std::str::from_utf8(&payload[..text_end]).is_ok(),
+            "metadata text must not be cut mid-character"
+        );
     }
 
     #[test]
@@ -607,5 +653,48 @@ mod tests {
             "Funkstrom FM|/stream|audio/mpeg|Electronic|A radio station|Artist|Track|The Album|320\
              |https://radio.example.com|1.2.3|42|01:02:03|/cover.jpg"
         );
+    }
+
+    #[test]
+    fn given_track_title_with_markup_when_rendering_then_the_page_carries_text_not_markup() {
+        let mut ctx = info_page_context_with_streams(Vec::new());
+        ctx.track_title = "<img src=x onerror=alert(1)>".to_string();
+        ctx.track_artist = "A & B \"quoted\"".to_string();
+        let template = "<h1>{{ track_title }}</h1><p>{{ track_artist }}</p>";
+
+        let rendered = render_info_page(&ctx, template);
+
+        assert_eq!(
+            rendered,
+            "<h1>&lt;img src=x onerror=alert(1)&gt;</h1><p>A &amp; B &quot;quoted&quot;</p>"
+        );
+    }
+
+    #[test]
+    fn given_quote_in_station_description_when_rendering_attribute_then_value_stays_inside_it() {
+        let mut ctx = info_page_context_with_streams(Vec::new());
+        ctx.station_description = "\" onload=\"alert(1)".to_string();
+        let template = "<meta name=\"description\" content=\"{{ station_description }}\">";
+
+        let rendered = render_info_page(&ctx, template);
+
+        assert_eq!(
+            rendered,
+            "<meta name=\"description\" content=\"&quot; onload=&quot;alert(1)\">"
+        );
+    }
+
+    #[test]
+    fn given_stream_name_with_markup_when_rendering_the_band_list_then_escaped() {
+        let ctx = info_page_context_with_streams(vec![stream_link(
+            "<script>alert(1)</script>",
+            128,
+            "/stream",
+        )]);
+        let template = "{% for stream in streams %}<b>{{ stream.name }}</b>{% endfor %}";
+
+        let rendered = render_info_page(&ctx, template);
+
+        assert_eq!(rendered, "<b>&lt;script&gt;alert(1)&lt;/script&gt;</b>");
     }
 }

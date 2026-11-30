@@ -99,7 +99,7 @@ start_server
 
 # Get initial metadata
 timeout 5 curl -s "${BASE_URL}/current" > "$WORK_DIR/meta1.json" 2>/dev/null || true
-INITIAL_VALID=$(jq -e '.file_path' "$WORK_DIR/meta1.json" > /dev/null 2>&1 && echo "yes" || echo "no")
+INITIAL_VALID=$(jq -e '.file_name' "$WORK_DIR/meta1.json" > /dev/null 2>&1 && echo "yes" || echo "no")
 
 # Wait 70 seconds (timeline should advance)
 echo "  Waiting 70 seconds for timeline advancement..."
@@ -107,7 +107,7 @@ sleep 70
 
 # Get metadata after idle period
 timeout 5 curl -s "${BASE_URL}/current" > "$WORK_DIR/meta2.json" 2>/dev/null || true
-FINAL_VALID=$(jq -e '.file_path' "$WORK_DIR/meta2.json" > /dev/null 2>&1 && echo "yes" || echo "no")
+FINAL_VALID=$(jq -e '.file_name' "$WORK_DIR/meta2.json" > /dev/null 2>&1 && echo "yes" || echo "no")
 
 # Check if metadata changed or is still valid JSON
 if [ "$INITIAL_VALID" = "yes" ] && [ "$FINAL_VALID" = "yes" ]; then
@@ -119,11 +119,11 @@ if [ "$INITIAL_VALID" = "yes" ] && [ "$FINAL_VALID" = "yes" ]; then
         ((PASS++))
     else
         # Metadata changed - timeline definitely advanced
-        TRACK1=$(jq -r '.file_path' "$WORK_DIR/meta1.json" 2>/dev/null)
-        TRACK2=$(jq -r '.file_path' "$WORK_DIR/meta2.json" 2>/dev/null)
+        TRACK1=$(jq -r '.file_name' "$WORK_DIR/meta1.json" 2>/dev/null)
+        TRACK2=$(jq -r '.file_name' "$WORK_DIR/meta2.json" 2>/dev/null)
         echo "  ✓ PASS (timeline advanced: metadata changed)"
-        echo "    Before: $(basename "$TRACK1")"
-        echo "    After:  $(basename "$TRACK2")"
+        echo "    Before: $TRACK1"
+        echo "    After:  $TRACK2"
         ((PASS++))
     fi
 else

@@ -12,6 +12,7 @@ mod library_db;
 mod library_scanner;
 mod listener_session;
 mod listeners;
+mod log_text;
 mod m3u_parser;
 mod playback_director;
 mod schedule_engine;

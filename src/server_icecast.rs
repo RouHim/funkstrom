@@ -7,13 +7,14 @@ use crate::format::Format;
 use crate::icy::{IcyWriter, METADATA_INTERVAL};
 use crate::listener_session::{ListenerSession, LISTENER_IDLE_TIMEOUT};
 use crate::listeners::Listeners;
+use crate::log_text::log_safe;
 use futures_core::Stream;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 use std::time::Instant;
-use tokio::sync::mpsc::UnboundedReceiver;
+use tokio::sync::mpsc::Receiver;
 use tokio::sync::{mpsc, watch};
 use warp::{http::HeaderMap, Filter, Reply};
 
@@ -24,6 +25,35 @@ pub(crate) use crate::icy::{
 
 // JSON response structures for serialization
 const VERSION: &str = include_str!(concat!(env!("OUT_DIR"), "/version.txt"));
+
+/// How many audio blocks may wait for one listener's socket before the writer
+/// waits for the client. Bounds the memory a stalled connection can pin.
+const STREAM_QUEUE_DEPTH: usize = 32;
+
+/// Headers every station response carries: browsers read the page and the JSON
+/// endpoints, so no content sniffing, no referrer leakage, no framing by
+/// another site, and a policy that forbids loading anything remote.
+const SECURITY_HEADERS: [(&str, &str); 4] = [
+    ("X-Content-Type-Options", "nosniff"),
+    ("Referrer-Policy", "no-referrer"),
+    ("X-Frame-Options", "SAMEORIGIN"),
+    (
+        "Content-Security-Policy",
+        "default-src 'none'; img-src 'self' data:; media-src 'self'; font-src 'self'; \
+         style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; \
+         base-uri 'none'; form-action 'none'; frame-ancestors 'self'",
+    ),
+];
+
+/// Attach the station's security headers to a reply.
+fn with_security_headers(reply: impl Reply) -> warp::reply::Response {
+    let mut response = reply.into_response();
+    let headers = response.headers_mut();
+    for (name, value) in SECURITY_HEADERS {
+        headers.insert(name, warp::http::HeaderValue::from_static(value));
+    }
+    response
+}
 
 /// Station identity: the same for every stream and every page.
 #[derive(Clone)]
@@ -75,6 +105,10 @@ impl StreamEndpoint {
     }
 }
 
+/// Artwork of the track currently rendered: its path, and the bytes plus MIME
+/// type read from that path (`None` when the file carries no artwork).
+type CoverCache = Arc<Mutex<Option<(String, Option<(Bytes, String)>)>>>;
+
 #[derive(Clone)]
 pub struct IcecastServer {
     streams: Arc<Vec<StreamEndpoint>>,
@@ -86,9 +120,9 @@ pub struct IcecastServer {
     base_url: String,
     port: u16,
     start_time: Instant,
-    /// Artwork presence for the track currently rendered, keyed by path so a
-    /// repeated page render does not re-read the file's tags.
-    cover_presence: Arc<Mutex<Option<(String, bool)>>>,
+    /// Artwork of the track currently rendered, keyed by path so repeated page
+    /// and cover requests do not re-read the file's tags.
+    cover_cache: CoverCache,
 }
 
 fn split_hms(total_secs: u64) -> (u64, u64, u64) {
@@ -99,18 +133,18 @@ fn split_hms(total_secs: u64) -> (u64, u64, u64) {
     )
 }
 
-/// Inline replacement for `tokio_stream::wrappers::UnboundedReceiverStream`.
-struct UnboundedReceiverStream<T> {
-    rx: Mutex<UnboundedReceiver<T>>,
+/// Inline replacement for `tokio_stream::wrappers::ReceiverStream`.
+struct ReceiverStream<T> {
+    rx: Mutex<Receiver<T>>,
 }
 
-impl<T> UnboundedReceiverStream<T> {
-    fn new(rx: UnboundedReceiver<T>) -> Self {
+impl<T> ReceiverStream<T> {
+    fn new(rx: Receiver<T>) -> Self {
         Self { rx: Mutex::new(rx) }
     }
 }
 
-impl<T> Stream for UnboundedReceiverStream<T> {
+impl<T> Stream for ReceiverStream<T> {
     type Item = T;
     fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<T>> {
         let mut rx = self.get_mut().rx.lock().expect("receiver mutex poisoned");
@@ -138,7 +172,7 @@ impl IcecastServer {
             base_url,
             port,
             start_time: Instant::now(),
-            cover_presence: Arc::new(Mutex::new(None)),
+            cover_cache: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -164,8 +198,9 @@ impl IcecastServer {
 
         let server = Arc::new(self.clone());
 
-        // Dynamic stream route handler
+        // Dynamic stream route handler: exactly `/stream`, never `/stream/x`.
         let stream_route = warp::path::param::<String>()
+            .and(warp::path::end())
             .and(warp::get())
             .and(warp::header::headers_cloned())
             .and_then({
@@ -276,7 +311,7 @@ impl IcecastServer {
             .and_then(|v| v.to_str().ok())
             .unwrap_or("Unknown");
 
-        log::info!("Client User-Agent: {}", user_agent);
+        log::info!("Client User-Agent: {}", log_safe(user_agent));
 
         // Check for Range header - we don't support seeking in live streams
         if headers.contains_key("range") {
@@ -301,7 +336,11 @@ impl IcecastServer {
             );
         }
 
-        let (tx, rx) = mpsc::unbounded_channel::<Result<Bytes, warp::Error>>();
+        // A listener that stops reading must not be able to grow the server: the
+        // queue is bounded, so a stalled socket applies backpressure instead of
+        // hoarding audio, and a send that makes no progress for the listener
+        // timeout drops the connection.
+        let (tx, rx) = mpsc::channel::<Result<Bytes, warp::Error>>(STREAM_QUEUE_DEPTH);
         let icy = do_icy_metadata.then(|| IcyWriter::new(METADATA_INTERVAL, self.cover_url()));
 
         let mut session = ListenerSession::new(
@@ -319,15 +358,22 @@ impl IcecastServer {
         tokio::spawn(async move {
             while let Some(blocks) = session.next_blocks().await {
                 for block in blocks {
-                    if tx.send(Ok(block)).is_err() {
-                        log::info!("Client disconnected");
-                        return;
+                    match tokio::time::timeout(LISTENER_IDLE_TIMEOUT, tx.send(Ok(block))).await {
+                        Ok(Ok(())) => {}
+                        Ok(Err(_)) => {
+                            log::info!("Client disconnected");
+                            return;
+                        }
+                        Err(_) => {
+                            log::warn!("Client stopped reading, dropping the connection");
+                            return;
+                        }
                     }
                 }
             }
         });
 
-        let stream = UnboundedReceiverStream::new(rx);
+        let stream = ReceiverStream::new(rx);
 
         let server_version = format!("{}/{}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
 
@@ -338,13 +384,12 @@ impl IcecastServer {
             .header("Pragma", "no-cache")
             .header("Accept-Ranges", "none")
             .header("Access-Control-Allow-Origin", "*")
-            .header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-            .header("Access-Control-Allow-Headers", "Content-Type")
             .header("icy-name", &self.station.name)
             .header("icy-description", &self.station.description)
             .header("icy-genre", &self.station.genre)
             .header("icy-br", endpoint.bitrate.to_string())
-            .header("Server", &server_version);
+            .header("Server", &server_version)
+            .header("X-Content-Type-Options", "nosniff");
 
         if do_icy_metadata {
             response_builder =
@@ -412,72 +457,75 @@ impl IcecastServer {
             warp::reject::reject()
         })?;
 
-        Ok(warp::reply::with_header(
+        Ok(with_security_headers(warp::reply::with_header(
             json,
             "Content-Type",
             "application/json",
-        ))
+        )))
     }
 
     async fn handle_current_request(&self) -> Result<impl Reply, warp::Rejection> {
         let snapshot = self.timeline_rx.borrow().clone();
         let json = snapshot.current_metadata.to_json();
 
-        Ok(warp::reply::with_header(
+        Ok(with_security_headers(warp::reply::with_header(
             json,
             "Content-Type",
             "application/json",
-        ))
+        )))
     }
 
     async fn handle_cover_request(&self) -> Result<impl Reply, warp::Rejection> {
         let snapshot = self.timeline_rx.borrow().clone();
-        let path = &snapshot.track_path;
 
-        // Guard against empty path (no track playing)
-        if path.as_os_str().is_empty() {
-            return warp::http::Response::builder()
-                .status(warp::http::StatusCode::NO_CONTENT)
-                .body(vec![])
-                .map_err(|_| warp::reject::reject());
-        }
-
-        match extract_cover_from_file(path) {
+        match self.cover_for(&snapshot.current_metadata.file_path).await {
             Some((data, mime)) => {
                 let response = warp::http::Response::builder()
                     .header("Content-Type", mime)
                     .header("Cache-Control", "public, max-age=60")
+                    .header("X-Content-Type-Options", "nosniff")
                     .body(data)
                     .map_err(|_| warp::reject::reject())?;
                 Ok(response)
             }
             None => Ok(warp::http::Response::builder()
                 .status(warp::http::StatusCode::NO_CONTENT)
-                .body(vec![])
+                .body(Bytes::new())
                 .map_err(|_| warp::reject::reject())?),
         }
     }
 
-    /// Whether the track at `file_path` carries embedded artwork. Reads the
-    /// tags once per track and answers from memory afterwards.
-    fn track_has_cover(&self, file_path: &str) -> bool {
+    /// Artwork for the track at `file_path`, or `None` when it carries none.
+    ///
+    /// Read once per track on a blocking worker and answered from memory
+    /// afterwards: a request flood must not become a stream of disk reads, and
+    /// tag parsing must not occupy an async worker.
+    async fn cover_for(&self, file_path: &str) -> Option<(Bytes, String)> {
         if file_path.is_empty() {
-            return false;
+            return None;
         }
 
-        if let Ok(cache) = self.cover_presence.lock() {
-            if let Some((cached_path, has_cover)) = cache.as_ref() {
+        if let Ok(cache) = self.cover_cache.lock() {
+            if let Some((cached_path, cover)) = cache.as_ref() {
                 if cached_path == file_path {
-                    return *has_cover;
+                    return cover.clone();
                 }
             }
         }
 
-        let has_cover = extract_cover_from_file(std::path::Path::new(file_path)).is_some();
-        if let Ok(mut cache) = self.cover_presence.lock() {
-            *cache = Some((file_path.to_string(), has_cover));
+        let path = std::path::PathBuf::from(file_path);
+        let cover = tokio::task::spawn_blocking(move || {
+            extract_cover_from_file(&path).map(|(data, mime)| (Bytes::from(data), mime))
+        })
+        .await
+        .ok()
+        .flatten();
+
+        if let Ok(mut cache) = self.cover_cache.lock() {
+            *cache = Some((file_path.to_string(), cover.clone()));
         }
-        has_cover
+
+        cover
     }
 
     async fn handle_info_request(&self) -> Result<impl Reply, warp::Rejection> {
@@ -521,7 +569,11 @@ impl IcecastServer {
         // without embedded art. The answer is cached per track path.
         const NO_COVER: &str =
             "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
-        let cover_src = if self.track_has_cover(&snapshot.current_metadata.file_path) {
+        let cover_src = if self
+            .cover_for(&snapshot.current_metadata.file_path)
+            .await
+            .is_some()
+        {
             "/cover.jpg".to_string()
         } else {
             NO_COVER.to_string()
@@ -548,11 +600,11 @@ impl IcecastServer {
         const TEMPLATE_STR: &str = include_str!("../templates/info.html");
         let rendered = render_info_page(&context, TEMPLATE_STR);
 
-        Ok(warp::reply::with_header(
+        Ok(with_security_headers(warp::reply::with_header(
             rendered,
             "Content-Type",
             "text/html; charset=utf-8",
-        ))
+        )))
     }
 }
 

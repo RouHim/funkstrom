@@ -611,6 +611,9 @@
         docExpansion: "list",
         filter: true,
         tryItOutEnabled: true,
+        // The bundle otherwise calls validator.swagger.io with the spec URL,
+        // telling a third party which address this station is served from.
+        validatorUrl: null,
         onComplete: labelControls
       });
     };

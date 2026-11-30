@@ -709,6 +709,8 @@ Funkstrom exposes several HTTP endpoints for streaming and monitoring.
 | `/api-docs/openapi.yaml` | GET | OpenAPI specification               | `application/x-yaml`            |
 | `/archivo.woff2`  | GET    | The page's typeface, cached immutably     | `font/woff2`                    |
 
+Every endpoint is public and read-only: there is no account, no write API and no upload path, so the HTTP surface cannot change station state or read files outside the library. Anything that must be restricted belongs in front of the server — see the internet question in `general.md`.
+
 ### Stream Endpoint
 
 **URL:** `GET /<stream_name>`
@@ -773,10 +775,11 @@ Returns JSON with currently playing track metadata.
   "title": "Track Title",
   "artist": "Artist Name",
   "album": "Album Name",
-  "duration": 245,
-  "file_path": "/music/track.mp3"
+  "file_name": "track.mp3"
 }
 ```
+
+`file_name` is only the file's name, never its directory: the endpoint is world-readable and the host's library layout is nobody else's business.
 
 **Example:**
 
