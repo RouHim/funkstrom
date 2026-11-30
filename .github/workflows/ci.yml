@@ -161,9 +161,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          persist-credentials: false
-        with:
           fetch-depth: 0
+          persist-credentials: false
 
       - uses: Swatinem/rust-cache@v2
         with:
