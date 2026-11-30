@@ -1,3 +1,15 @@
+## [1.7.3](https://github.com/RouHim/funkstrom/compare/1.7.2...1.7.3) (2026-11-30)
+
+### Bug Fixes
+
+* **ci:** merge duplicate checkout with-block that made the workflow invalid ([a5a85fc](https://github.com/RouHim/funkstrom/commit/a5a85fc925ee4cf4a977683690df579a4872bbe1))
+* **deps:** patch two RUSTSEC vulnerabilities and two unsound transitive crates ([e9c8f36](https://github.com/RouHim/funkstrom/commit/e9c8f36ce643b87310f42521ba43fdbd0d8f162c))
+* **stream:** replay the Ogg header to late listeners ([030cf3d](https://github.com/RouHim/funkstrom/commit/030cf3d64bb37b5923b62c7ef04fbf3c744e503b))
+
+### Reverts
+
+* **stream:** drop unreviewed Ogg header prologue feature ([484ab0e](https://github.com/RouHim/funkstrom/commit/484ab0e9c2ac6e52f83747055143b4be4162782e))
+
 ## [1.7.2](https://github.com/RouHim/funkstrom/compare/1.7.1...1.7.2) (2026-11-30)
 
 ### Bug Fixes
