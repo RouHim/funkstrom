@@ -1,3 +1,4 @@
+use bytes::Bytes;
 #[cfg(test)]
 use crossbeam_channel::unbounded;
 use crossbeam_channel::Sender;
@@ -11,7 +12,6 @@ use std::time::Instant;
 use tokio::sync::{watch, Notify};
 
 use crate::audio_metadata::TrackMetadata;
-pub(crate) use crate::ffmpeg_process::AudioChunk;
 use crate::ffmpeg_process::{
     calculate_backoff_ms, is_url_input, resolve_ffmpeg_path, AudioProcess,
 };
@@ -167,7 +167,7 @@ impl FFmpegProcessor {
     pub fn start_timeline_streaming_service(
         self,
         mut timeline_rx: watch::Receiver<TimelineSnapshot>,
-        chunk_tx: Sender<AudioChunk>,
+        chunk_tx: Sender<Bytes>,
         is_paused: Arc<AtomicBool>,
         listener_count: Arc<AtomicUsize>,
         listener_notify: Arc<Notify>,
@@ -322,9 +322,8 @@ impl FFmpegProcessor {
                     {
                         Ok((process, Ok(Some(chunk)))) => {
                             current_process = Some(process);
-                            let audio_chunk = AudioChunk { data: chunk };
 
-                            if chunk_tx.send(audio_chunk).is_err() {
+                            if chunk_tx.send(chunk).is_err() {
                                 warn!("Failed to send audio chunk - receiver dropped");
                                 break;
                             }
@@ -526,7 +525,7 @@ exit 0
         let processor = FFmpegProcessor::new(Some(fake_ffmpeg_path), 48000, 192, 2, Format::Mp3);
         let (timeline_tx, timeline_rx) =
             watch::channel(snapshot_with("https://example.com/ungated-stream", 0));
-        let (chunk_tx, chunk_rx) = unbounded::<AudioChunk>();
+        let (chunk_tx, chunk_rx) = unbounded::<Bytes>();
         let is_paused = Arc::new(AtomicBool::new(false));
         let listener_count = Arc::new(AtomicUsize::new(0));
         let listener_notify = Arc::new(Notify::new());
@@ -570,7 +569,7 @@ exit 1
         let processor = FFmpegProcessor::new(Some(fake_ffmpeg_path), 48000, 192, 2, Format::Mp3);
         let (timeline_tx, timeline_rx) =
             watch::channel(snapshot_with("https://example.com/failing-stream", 0));
-        let (chunk_tx, chunk_rx) = unbounded::<AudioChunk>();
+        let (chunk_tx, chunk_rx) = unbounded::<Bytes>();
         let is_paused = Arc::new(AtomicBool::new(false));
         let listener_count = Arc::new(AtomicUsize::new(0));
         let listener_notify = Arc::new(Notify::new());
@@ -612,7 +611,7 @@ exit 1
         let processor = FFmpegProcessor::new(None, 48000, 192, 2, Format::Mp3);
         let (timeline_tx, timeline_rx) =
             watch::channel(snapshot_with("https://example.com/stream", 0));
-        let (chunk_tx, _chunk_rx) = unbounded::<AudioChunk>();
+        let (chunk_tx, _chunk_rx) = unbounded::<Bytes>();
         let is_paused = Arc::new(AtomicBool::new(false));
         let listener_count = Arc::new(AtomicUsize::new(0));
         let listener_notify = Arc::new(Notify::new());
@@ -735,7 +734,7 @@ exit 0
         let processor = FFmpegProcessor::new(Some(fake_ffmpeg_path), 48000, 192, 2, Format::Mp3);
         let (timeline_tx, timeline_rx) =
             watch::channel(snapshot_with("https://example.com/active-stream", 0));
-        let (chunk_tx, chunk_rx) = unbounded::<AudioChunk>();
+        let (chunk_tx, chunk_rx) = unbounded::<Bytes>();
         let is_paused = Arc::new(AtomicBool::new(false));
         let listener_count = Arc::new(AtomicUsize::new(1)); // Listeners present
         let listener_notify = Arc::new(Notify::new());
@@ -786,7 +785,7 @@ exit 0
         let processor = FFmpegProcessor::new(Some(fake_ffmpeg_path), 48000, 192, 2, Format::Mp3);
         let (timeline_tx, timeline_rx) =
             watch::channel(snapshot_with("https://example.com/idle-grace-stream", 0));
-        let (chunk_tx, _chunk_rx) = unbounded::<AudioChunk>();
+        let (chunk_tx, _chunk_rx) = unbounded::<Bytes>();
         let is_paused = Arc::new(AtomicBool::new(false));
         let listener_count = Arc::new(AtomicUsize::new(0)); // No listeners
         let listener_notify = Arc::new(Notify::new());

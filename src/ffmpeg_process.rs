@@ -147,10 +147,6 @@ impl AudioProcess {
         }
     }
 }
-#[derive(Debug, Clone)]
-pub(crate) struct AudioChunk {
-    pub(crate) data: Bytes,
-}
 
 #[cfg(test)]
 mod tests {

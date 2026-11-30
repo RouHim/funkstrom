@@ -46,38 +46,28 @@ impl Drop for ListenerGuard {
     }
 }
 
-// Context for handling stream requests
+/// Station identity: the same for every stream and every page.
 #[derive(Clone)]
-struct StreamContext {
-    buffer: SharedFanoutBuffer,
-    bitrate: u32,
-    format: Format,
-    station_name: String,
-    station_description: String,
-    station_genre: String,
-    listeners: Arc<AtomicUsize>,
-    notify: Arc<tokio::sync::Notify>,
-    timeline_rx: watch::Receiver<TimelineSnapshot>,
-    cover_url: Option<String>,
+pub struct Station {
+    pub name: String,
+    pub description: String,
+    pub genre: String,
 }
 
-#[derive(Clone)]
-pub struct IcecastServer {
-    streams: Arc<Vec<StreamEndpoint>>,
-    station_name: String,
-    station_description: String,
-    station_genre: String,
-    timeline_rx: watch::Receiver<TimelineSnapshot>,
-    public_url: Option<String>,
-    port: u16,
-    start_time: Instant,
-    /// Artwork presence for the track currently rendered, keyed by path so a
-    /// repeated page render does not re-read the file's tags.
-    cover_presence: Arc<Mutex<Option<(String, bool)>>>,
+impl Station {
+    pub fn new(name: String, description: String, genre: String) -> Self {
+        Self {
+            name,
+            description,
+            genre,
+        }
+    }
 }
 
+/// One configured stream: its audio ring, its encoder settings and its
+/// listenership. Built once per pipeline and shared with the routes.
 #[derive(Clone)]
-struct StreamEndpoint {
+pub struct StreamEndpoint {
     name: String,
     buffer: SharedFanoutBuffer,
     bitrate: u32,
@@ -87,15 +77,43 @@ struct StreamEndpoint {
     is_paused: Arc<AtomicBool>,
 }
 
-pub type StreamBufferEntry = (
-    String,
-    SharedFanoutBuffer,
-    u32,
-    Format,
-    Arc<AtomicUsize>,
-    Arc<tokio::sync::Notify>,
-    Arc<AtomicBool>,
-);
+impl StreamEndpoint {
+    pub fn new(
+        name: String,
+        buffer: SharedFanoutBuffer,
+        bitrate: u32,
+        format: Format,
+        listeners: Arc<AtomicUsize>,
+        notify: Arc<tokio::sync::Notify>,
+        is_paused: Arc<AtomicBool>,
+    ) -> Self {
+        Self {
+            name,
+            buffer,
+            bitrate,
+            format,
+            listeners,
+            notify,
+            is_paused,
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct IcecastServer {
+    streams: Arc<Vec<StreamEndpoint>>,
+    station: Station,
+    timeline_rx: watch::Receiver<TimelineSnapshot>,
+    public_url: Option<String>,
+    /// Absolute base for stream and page URLs, resolved once at construction so
+    /// a request never has to guess the address it is served from.
+    base_url: String,
+    port: u16,
+    start_time: Instant,
+    /// Artwork presence for the track currently rendered, keyed by path so a
+    /// repeated page render does not re-read the file's tags.
+    cover_presence: Arc<Mutex<Option<(String, bool)>>>,
+}
 
 fn split_hms(total_secs: u64) -> (u64, u64, u64) {
     (
@@ -126,47 +144,43 @@ impl<T> Stream for UnboundedReceiverStream<T> {
 
 impl IcecastServer {
     pub fn new(
-        stream_buffers: Vec<StreamBufferEntry>,
-        station_name: String,
-        station_description: String,
-        station_genre: String,
+        streams: Vec<StreamEndpoint>,
+        station: Station,
         timeline_rx: watch::Receiver<TimelineSnapshot>,
         public_url: Option<String>,
+        port: u16,
     ) -> Self {
-        let streams = stream_buffers
-            .into_iter()
-            .map(
-                |(name, buffer, bitrate, format, listeners, notify, is_paused)| StreamEndpoint {
-                    name,
-                    buffer,
-                    bitrate,
-                    format,
-                    listeners,
-                    notify,
-                    is_paused,
-                },
-            )
-            .collect();
+        let base_url = public_url
+            .clone()
+            .unwrap_or_else(|| format!("http://localhost:{port}"));
 
         Self {
             streams: Arc::new(streams),
-            station_name,
-            station_description,
-            station_genre,
+            station,
             timeline_rx,
             public_url,
-            port: 0,
+            base_url,
+            port,
             start_time: Instant::now(),
             cover_presence: Arc::new(Mutex::new(None)),
         }
     }
 
-    pub async fn start_server(
-        &self,
-        public_url: Option<String>,
-        port: u16,
-    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-        if public_url.is_none() {
+    /// The endpoint for `name`, or `None` when no such stream is configured.
+    fn endpoint(&self, name: &str) -> Option<&StreamEndpoint> {
+        self.streams.iter().find(|stream| stream.name == name)
+    }
+
+    /// Absolute URL of the artwork endpoint, only when the station advertises
+    /// a public address clients outside this host could reach.
+    fn cover_url(&self) -> Option<String> {
+        self.public_url
+            .as_ref()
+            .map(|url| format!("{}/cover.jpg", url))
+    }
+
+    pub async fn start_server(&self) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        if self.public_url.is_none() {
             log::warn!(
                 "No public_url configured - album art and stream URLs will not be accessible from external clients"
             );
@@ -174,47 +188,15 @@ impl IcecastServer {
 
         let server = Arc::new(self.clone());
 
-        // Build cover URL from public_url or set to None if not configured
-        let cover_url: Option<String> = public_url.as_ref().map(|url| format!("{}/cover.jpg", url));
-
         // Dynamic stream route handler
-        let streams_map = self.streams.clone();
-        let station_name = self.station_name.clone();
-        let station_description = self.station_description.clone();
-        let station_genre = self.station_genre.clone();
-        let timeline_rx = self.timeline_rx.clone();
-
         let stream_route = warp::path::param::<String>()
             .and(warp::get())
             .and(warp::header::headers_cloned())
-            .and_then(move |stream_name: String, headers: HeaderMap| {
-                let streams = streams_map.clone();
-                let station_name = station_name.clone();
-                let station_description = station_description.clone();
-                let station_genre = station_genre.clone();
-                let timeline_rx = timeline_rx.clone();
-                let cover_url = cover_url.clone();
-
-                async move {
-                    // Find the stream by name and create context
-                    for stream in streams.iter() {
-                        if stream.name == stream_name {
-                            let context = StreamContext {
-                                buffer: stream.buffer.clone(),
-                                bitrate: stream.bitrate,
-                                format: stream.format,
-                                station_name: station_name.clone(),
-                                station_description: station_description.clone(),
-                                station_genre: station_genre.clone(),
-                                listeners: stream.listeners.clone(),
-                                notify: stream.notify.clone(),
-                                timeline_rx: timeline_rx.clone(),
-                                cover_url: cover_url.clone(),
-                            };
-                            return Self::handle_stream_request(headers, context).await;
-                        }
-                    }
-                    Err(warp::reject::not_found())
+            .and_then({
+                let server = Arc::clone(&server);
+                move |stream_name: String, headers: HeaderMap| {
+                    let server = Arc::clone(&server);
+                    async move { server.handle_stream_request(stream_name, headers).await }
                 }
             });
 
@@ -290,23 +272,28 @@ impl IcecastServer {
             .or(favicon_route)
             .or(font_route);
         let bind_addr = "0.0.0.0";
-        if let Some(ref url) = public_url {
+        if let Some(ref url) = self.public_url {
             log::info!("Starting Funkstrom server on {}", url);
             log::info!("API Docs: {}/api-docs", url);
         } else {
-            log::info!("Starting Funkstrom server on {}:{}", bind_addr, port);
+            log::info!("Starting Funkstrom server on {}:{}", bind_addr, self.port);
         }
 
-        let addr: std::net::SocketAddr = format!("{}:{}", bind_addr, port).parse()?;
+        let addr: std::net::SocketAddr = format!("{}:{}", bind_addr, self.port).parse()?;
         warp::serve(routes).run(addr).await;
         Ok(())
     }
 
     async fn handle_stream_request(
+        &self,
+        stream_name: String,
         headers: HeaderMap,
-        context: StreamContext,
     ) -> Result<impl Reply, warp::Rejection> {
-        log::info!("New client connected for streaming");
+        let endpoint = self
+            .endpoint(&stream_name)
+            .ok_or_else(warp::reject::not_found)?;
+
+        log::info!("New client connected for stream '{}'", stream_name);
 
         let user_agent = headers
             .get("user-agent")
@@ -328,22 +315,22 @@ impl IcecastServer {
             .map(|v| v.trim() == "1")
             .unwrap_or(false);
 
-        let icy_metadata_supported = context.format.supports_icy();
+        let icy_metadata_supported = endpoint.format.supports_icy();
         let do_icy_metadata = icy_metadata_requested && icy_metadata_supported;
 
         if icy_metadata_requested && !icy_metadata_supported {
             log::debug!(
                 "Client requested ICY metadata but format '{}' does not support it",
-                context.format
+                endpoint.format
             );
         }
 
         let (tx, rx) = mpsc::unbounded_channel();
-        let buffer = context.buffer.clone();
-        let listeners = context.listeners.clone();
-        let notify = context.notify.clone();
-        let timeline_rx = context.timeline_rx.clone();
-        let cover_url = context.cover_url.clone();
+        let buffer = endpoint.buffer.clone();
+        let listeners = endpoint.listeners.clone();
+        let notify = endpoint.notify.clone();
+        let timeline_rx = self.timeline_rx.clone();
+        let cover_url = self.cover_url();
         let do_icy_metadata_clone = do_icy_metadata;
 
         const METADATA_INTERVAL: usize = 16000;
@@ -412,7 +399,7 @@ impl IcecastServer {
         let server_version = format!("{}/{}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
 
         let mut response_builder = warp::http::Response::builder()
-            .header("Content-Type", context.format.mime())
+            .header("Content-Type", endpoint.format.mime())
             .header("Cache-Control", "no-cache, no-store")
             .header("Connection", "close")
             .header("Pragma", "no-cache")
@@ -420,10 +407,10 @@ impl IcecastServer {
             .header("Access-Control-Allow-Origin", "*")
             .header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
             .header("Access-Control-Allow-Headers", "Content-Type")
-            .header("icy-name", &context.station_name)
-            .header("icy-description", &context.station_description)
-            .header("icy-genre", &context.station_genre)
-            .header("icy-br", context.bitrate.to_string())
+            .header("icy-name", &self.station.name)
+            .header("icy-description", &self.station.description)
+            .header("icy-genre", &self.station.genre)
+            .header("icy-br", endpoint.bitrate.to_string())
             .header("Server", &server_version);
 
         if do_icy_metadata {
@@ -476,9 +463,9 @@ impl IcecastServer {
             .collect();
 
         let response = StatusResponse {
-            station_name: self.station_name.clone(),
-            station_description: self.station_description.clone(),
-            station_genre: self.station_genre.clone(),
+            station_name: self.station.name.clone(),
+            station_description: self.station.description.clone(),
+            station_genre: self.station.genre.clone(),
             streams,
             uptime: {
                 let (h, m, s) = split_hms(self.start_time.elapsed().as_secs());
@@ -564,10 +551,7 @@ impl IcecastServer {
         let snapshot = self.timeline_rx.borrow().clone();
         let metadata = &snapshot.current_metadata;
 
-        let base_url = self
-            .public_url
-            .clone()
-            .unwrap_or_else(|| format!("http://0.0.0.0:{}", self.port));
+        let base_url = self.base_url.clone();
 
         // Build streams list for template context
         let streams: Vec<StreamLink> = self
@@ -611,12 +595,12 @@ impl IcecastServer {
         };
 
         let context = InfoPageContext {
-            station_name: self.station_name.clone(),
+            station_name: self.station.name.clone(),
             track_title: metadata.title.clone(),
             track_artist: metadata.artist.clone(),
             album: metadata.album.clone(),
-            station_description: self.station_description.clone(),
-            station_genre: self.station_genre.clone(),
+            station_description: self.station.description.clone(),
+            station_genre: self.station.genre.clone(),
             bitrate: first_bitrate,
             public_url: base_url.clone(),
             streams,
