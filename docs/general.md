@@ -95,7 +95,8 @@ Unlike services like Spotify where everyone can pause and play independently, Fu
 - **Everyone hears the same thing**: All listeners connected to a stream hear the same track at the same point in time
 - **No pause/rewind**: You can't pause or go back - it's a continuous live stream
 - **Join anytime**: When you connect, you hear whatever is currently playing
-- **Always broadcasting**: The music plays continuously whether anyone is listening or not
+- **Always broadcasting**: The broadcast timeline keeps running whether anyone is listening or not; to save CPU the
+  encoder pauses once nobody has listened for a minute (`/status` reports `idle`) and resumes on the next listener
 
 This creates a shared listening experience, just like tuning into a real radio station.
 

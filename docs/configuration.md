@@ -106,8 +106,21 @@ If not set, album art and stream URLs will not be accessible to external clients
 
 #### `ffmpeg_path`
 
-Optional path to the ffmpeg binary. If not specified, the system will search for `ffmpeg` in your PATH environment
-variable.
+Optional path to the ffmpeg binary. If neither `ffmpeg_path` nor `FFMPEG_PATH` is set, `/ffmpeg` (the container
+layout) is used when that file exists; otherwise the bare name `ffmpeg` is executed, which the operating system resolves
+via `PATH`.
+
+Resolution order: `ffmpeg_path`, then the `FFMPEG_PATH` environment variable, then `/ffmpeg` (container layout), then
+`ffmpeg` from `PATH`. A configured or environment-supplied candidate containing `/` is only accepted if it exists on
+disk; otherwise a warning is logged and the next candidate is tried. The built-in `/ffmpeg` candidate is used when it
+exists and skipped silently when it does not. A candidate without `/` (such as `ffmpeg`) is used verbatim and never
+checked.
+
+`ffprobe` is resolved separately and never follows `ffmpeg_path`: a non-empty `FFPROBE_PATH` environment variable is
+used verbatim — no existence check, no warning, no fallback. Only an unset, empty or blank `FFPROBE_PATH` reaches the
+built-in candidates, `/ffprobe` (container layout, if that file exists) and then `ffprobe` from `PATH`. A stale
+`FFPROBE_PATH` therefore fails every probe: the scan logs a warning per file, no durations are stored, and playback falls
+back to 180 seconds per track.
 
 - **When to use**: Specify when ffmpeg is installed in a non-standard location
 - **Examples**:
@@ -800,8 +813,8 @@ Funkstrom uses SQLite to index your music library for fast access and persistenc
 - **Database file:** `./data/database.db` (relative to working directory)
 - **Auto-creation:** Database and schema created automatically on first run
 - **Permissions:** Requires write access to `./data/` directory
-- **Data stored:** Track metadata (title, artist, album), file paths, modification times, shuffle state
-- **Persistence:** Library scan results and playback state persist across restarts
+- **Data stored:** Track metadata (title, artist, album), file paths, modification times, scan metadata
+- **Persistence:** Library scan results persist across restarts; the playback position and shuffle order are rebuilt at startup
 
 ### Initial Setup
 
@@ -851,7 +864,7 @@ Without a persistent `/app/data/` mount, Funkstrom will perform a full library s
 
 | File          | Purpose                                                                             |
 | ------------- | ----------------------------------------------------------------------------------- |
-| `database.db` | SQLite database with track metadata, file paths, shuffle state, and scan timestamps |
+| `database.db` | SQLite database with track metadata, file paths, and scan timestamps                |
 
 #### Docker Run
 

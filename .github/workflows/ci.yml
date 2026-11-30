@@ -109,7 +109,11 @@ jobs:
     needs: [lint-format, rust-tests, e2e-tests]
     runs-on: ubuntu-latest
     permissions:
+      # `@semantic-release/github` comments on and labels the released PR/issues,
+      # which needs the issues API; the read-only jobs stay least-privilege.
       contents: write
+      issues: write
+      pull-requests: write
     steps:
       - name: Checkout
         if: github.ref == 'refs/heads/main'

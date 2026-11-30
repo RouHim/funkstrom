@@ -2,7 +2,7 @@
 name = "funkstrom"
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.85"
+rust-version = "1.89"
 description = "Icecast-compatible internet radio server"
 authors = ["Rouven Himmelstein"]
 license = "MIT"

@@ -84,7 +84,8 @@ COPY --chmod=755 --chown=$USER:$USER --from=builder /app/target/*/production/fun
 # Copy ffmpeg static binary
 COPY --chmod=755 --chown=$USER:$USER --from=ffmpeg-downloader /ffmpeg /ffmpeg
 
-# ffprobe reads track durations; without it every track silently falls back to 180s
+# ffprobe reads track durations; without it every probed file logs a warning and
+# playback falls back to 180s per track
 COPY --chmod=755 --chown=$USER:$USER --from=ffmpeg-downloader /ffprobe /ffprobe
 
 # Ship the licenses of the vendored assets embedded in the binary

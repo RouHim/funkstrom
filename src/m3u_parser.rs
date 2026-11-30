@@ -85,11 +85,16 @@ mod tests {
 
         let paths = M3uParser::parse(&fixture).expect("fixture playlist should parse");
 
+        let fixture_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         assert_eq!(paths.len(), 2);
-        for path in &paths {
-            assert!(
-                path.starts_with(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("test_playlists")),
-                "relative entries must resolve inside the playlist directory: {path:?}"
+        for (path, song) in paths.iter().zip(["song-1.mp3", "song-2.mp3"]) {
+            let expected = fixture_root.join("test_music").join(song);
+            // `parse` joins the playlist directory with the raw entry, so the
+            // returned path still carries the `../`; compare what it resolves to.
+            assert_eq!(
+                std::fs::canonicalize(path).expect("fixture entry should canonicalize"),
+                std::fs::canonicalize(&expected).expect("expected fixture track should exist"),
+                "the `../test_music/` entry must resolve to {expected:?}: {path:?}"
             );
             assert!(
                 path.exists(),

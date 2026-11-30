@@ -46,7 +46,7 @@ The container stores persistent data in `/app/data/`:
 
 | File          | Purpose                                                                             |
 | ------------- | ----------------------------------------------------------------------------------- |
-| `database.db` | SQLite database with track metadata, file paths, shuffle state, and scan timestamps |
+| `database.db` | SQLite database with track metadata, file paths, and scan timestamps                |
 
 Docker Compose example using bind mounts:
 
@@ -81,8 +81,10 @@ docker restart funkstrom
 
 #### Prerequisites
 
-- Rust 1.85+ (for building from source)
-- FFmpeg **and ffprobe** (both are required: durations are read with `ffprobe`)
+- Rust 1.89+ (for building from source)
+- FFmpeg **and ffprobe** (both are required: durations are read with `ffprobe`). ffmpeg is located via
+  `[server].ffmpeg_path` or `FFMPEG_PATH`; ffprobe is resolved independently via `FFPROBE_PATH` — setting
+  `ffmpeg_path` does not affect it.
 
 #### Installation
 
