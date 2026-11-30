@@ -10,6 +10,15 @@ pub struct ListenerCursor {
     pub next_seq: u64,
 }
 
+/// Codec header pages of the current encoder run, kept after they scroll out
+/// of the ring so a listener that joins later can still decode the stream.
+#[derive(Debug, Clone)]
+pub struct StreamPrologue {
+    bytes: Bytes,
+    start_seq: u64,
+    end_seq: u64,
+}
+
 #[derive(Debug)]
 pub struct FanoutBuffer {
     pub ring: VecDeque<(u64, Bytes)>,
@@ -18,6 +27,7 @@ pub struct FanoutBuffer {
     pub max_chunks: usize,
     pub max_bytes: usize,
     pub current_bytes: usize,
+    prologue: Option<StreamPrologue>,
 }
 
 pub type SharedFanoutBuffer = Arc<RwLock<FanoutBuffer>>;
@@ -37,6 +47,7 @@ impl FanoutBuffer {
             max_chunks,
             max_bytes,
             current_bytes: 0,
+            prologue: None,
         }
     }
 
@@ -116,6 +127,50 @@ impl FanoutBuffer {
         }
 
         chunk
+    }
+
+    /// Remembers the container header of the encoder run that started in ring
+    /// chunk `start_seq` and completed in `end_seq`.
+    ///
+    /// MP3 and AAC frames are self-synchronising, so a listener may join at any
+    /// byte. Ogg containers are not: the codec header pages are written once
+    /// per encoder run and are gone from the ring shortly after. Keeping them
+    /// here lets a listener that joins later still decode the stream.
+    pub fn install_prologue(&mut self, header: Bytes, start_seq: u64, end_seq: u64) {
+        if header.is_empty() {
+            return;
+        }
+        self.prologue = Some(StreamPrologue {
+            bytes: header,
+            start_seq,
+            end_seq,
+        });
+    }
+
+    /// Drops the header of a superseded encoder run before the new run's
+    /// header is complete, so a listener joining in that window is never sent
+    /// the previous run's codec header.
+    pub fn discard_prologue(&mut self) {
+        self.prologue = None;
+    }
+
+    /// Cursor for a listener that just connected, plus the header it must
+    /// receive before the ring content because it joins after the current
+    /// encoder run began.
+    pub fn new_listener_cursor(&self, burst_chunks: usize) -> (ListenerCursor, Option<Bytes>) {
+        let mut cursor = self.new_cursor_with_burst(burst_chunks);
+        let Some(prologue) = self.prologue.as_ref() else {
+            return (cursor, None);
+        };
+        if cursor.next_seq <= prologue.start_seq {
+            // The burst still reaches back to the first chunk of the run, so
+            // the header arrives in band and must not be repeated.
+            return (cursor, None);
+        }
+        // Skip any chunks that carry only a fragment of the header we are
+        // about to send; starting after them keeps the stream well-formed.
+        cursor.next_seq = cursor.next_seq.max(prologue.end_seq.saturating_add(1));
+        (cursor, Some(prologue.bytes.clone()))
     }
 
     #[cfg(test)]
@@ -210,6 +265,68 @@ mod tests {
 
         assert_eq!(buffer.read_from_cursor(&mut cursor), Some(bytes("2")));
         assert_eq!(cursor.next_seq, 2);
+    }
+
+    #[test]
+    fn given_header_outside_burst_when_creating_listener_cursor_then_prologue_is_returned() {
+        let mut buffer = FanoutBuffer::new(100, 1024 * 1024);
+        buffer.push(bytes("header-and-audio"));
+        buffer.install_prologue(bytes("header"), 0, 0);
+        for _ in 0..10 {
+            buffer.push(bytes("audio"));
+        }
+
+        let (cursor, prologue) = buffer.new_listener_cursor(2);
+
+        assert_eq!(prologue, Some(bytes("header")));
+        assert_eq!(cursor.next_seq, 9);
+    }
+
+    #[test]
+    fn given_burst_still_reaches_run_start_when_creating_listener_cursor_then_no_prologue() {
+        let mut buffer = FanoutBuffer::new(100, 1024 * 1024);
+        buffer.push(bytes("header-and-audio"));
+        buffer.install_prologue(bytes("header"), 0, 0);
+
+        let (cursor, prologue) = buffer.new_listener_cursor(50);
+
+        assert_eq!(prologue, None);
+        assert_eq!(cursor.next_seq, 0);
+    }
+
+    #[test]
+    fn given_cursor_inside_header_chunks_when_creating_listener_cursor_then_it_skips_them() {
+        let mut buffer = FanoutBuffer::new(100, 1024 * 1024);
+        for _ in 0..6 {
+            buffer.push(bytes("chunk"));
+        }
+        buffer.install_prologue(bytes("spread-header"), 4, 5);
+
+        let (cursor, prologue) = buffer.new_listener_cursor(1);
+
+        assert_eq!(prologue, Some(bytes("spread-header")));
+        assert_eq!(
+            cursor.next_seq, 6,
+            "the listener starts after the chunks that only carried header fragments"
+        );
+    }
+
+    #[test]
+    fn given_discarded_prologue_when_creating_late_listener_cursor_then_none_is_returned() {
+        let mut buffer = FanoutBuffer::new(100, 1024 * 1024);
+        buffer.push(bytes("header-and-audio"));
+        buffer.install_prologue(bytes("old-header"), 0, 0);
+        for _ in 0..10 {
+            buffer.push(bytes("audio"));
+        }
+        buffer.discard_prologue();
+
+        let (_, prologue) = buffer.new_listener_cursor(2);
+
+        assert_eq!(
+            prologue, None,
+            "a prologue from a superseded encoder run must not be replayed"
+        );
     }
 
     #[test]

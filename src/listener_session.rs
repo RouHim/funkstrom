@@ -29,6 +29,7 @@ pub(crate) struct ListenerSession {
     cursor: ListenerCursor,
     timeline_rx: watch::Receiver<TimelineSnapshot>,
     icy: Option<IcyWriter>,
+    pending_prologue: Option<Bytes>,
     last_data_at: Instant,
     timeout: Duration,
     _guard: ListenerGuard,
@@ -43,16 +44,17 @@ impl ListenerSession {
         timeout: Duration,
     ) -> Result<Self, String> {
         let guard = listeners.acquire();
-        let cursor = buffer
+        let (cursor, pending_prologue) = buffer
             .write()
             .map_err(|e| format!("Failed to lock fanout buffer for new listener: {}", e))?
-            .new_cursor_with_burst(BURST_CHUNKS);
+            .new_listener_cursor(BURST_CHUNKS);
 
         Ok(Self {
             buffer,
             cursor,
             timeline_rx,
             icy,
+            pending_prologue,
             last_data_at: Instant::now(),
             timeout,
             _guard: guard,
@@ -62,6 +64,10 @@ impl ListenerSession {
     /// The blocks to send next, in order, or `None` once the session is over
     /// because the buffer became unreadable or the listener stalled.
     pub(crate) async fn next_blocks(&mut self) -> Option<Vec<Bytes>> {
+        if let Some(prologue) = self.pending_prologue.take() {
+            return Some(vec![prologue]);
+        }
+
         loop {
             let chunk = match self.buffer.read() {
                 Ok(buffer) => buffer.read_from_cursor(&mut self.cursor),
@@ -160,6 +166,32 @@ mod tests {
             "expected the current track in the metadata block, got: {metadata}"
         );
         assert_eq!(blocks[2].len(), 4000, "audio after the boundary");
+    }
+
+    #[tokio::test]
+    async fn given_late_listener_when_pulling_then_container_header_arrives_first() {
+        let mut buffer = FanoutBuffer::new(100, 1_000_000);
+        buffer.push(Bytes::from_static(b"header-and-audio"));
+        buffer.install_prologue(Bytes::from_static(b"header"), 0, 0);
+        for _ in 0..BURST_CHUNKS + 5 {
+            buffer.push(Bytes::from_static(b"audio"));
+        }
+
+        let listeners = Listeners::new();
+        let mut session = ListenerSession::new(
+            buffer.shared(),
+            &listeners,
+            timeline(),
+            None,
+            LISTENER_IDLE_TIMEOUT,
+        )
+        .expect("session should start");
+
+        let prologue = session.next_blocks().await.expect("prologue block");
+        let audio = session.next_blocks().await.expect("audio block");
+
+        assert_eq!(prologue, vec![Bytes::from_static(b"header")]);
+        assert_eq!(audio, vec![Bytes::from_static(b"audio")]);
     }
 
     #[tokio::test]
