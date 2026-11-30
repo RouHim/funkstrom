@@ -21,7 +21,8 @@ RUN apk add --no-cache curl tar xz file && \
     done && \
     tar xf ffmpeg-release.tar.xz && \
     mv ffmpeg-*-${FFMPEG_ARCH}-static/ffmpeg /ffmpeg && \
-    chmod +x /ffmpeg && \
+    mv ffmpeg-*-${FFMPEG_ARCH}-static/ffprobe /ffprobe && \
+    chmod +x /ffmpeg /ffprobe && \
     rm -rf ffmpeg-* ffmpeg-release.tar.xz
 
 # # # # # # # # # # # # # # # # # # # #
@@ -68,7 +69,8 @@ ARG TARGETARCH
 # Set environment variables in one layer
 ENV USER="1000" \
     RUST_LOG="info" \
-    FFMPEG_PATH="/ffmpeg"
+    FFMPEG_PATH="/ffmpeg" \
+    FFPROBE_PATH="/ffprobe"
 
 # Copy the empty directories as writable locations
 COPY --chmod=777 --chown=$USER:$USER --from=builder /empty_dir /app
@@ -81,6 +83,13 @@ COPY --chmod=755 --chown=$USER:$USER --from=builder /app/target/*/production/fun
 
 # Copy ffmpeg static binary
 COPY --chmod=755 --chown=$USER:$USER --from=ffmpeg-downloader /ffmpeg /ffmpeg
+
+# ffprobe reads track durations; without it every track silently falls back to 180s
+COPY --chmod=755 --chown=$USER:$USER --from=ffmpeg-downloader /ffprobe /ffprobe
+
+# Ship the licenses of the vendored assets embedded in the binary
+COPY --chmod=644 archivo-LICENSE.txt /licenses/archivo-LICENSE.txt
+COPY --chmod=644 swagger-ui-dist-LICENSE /licenses/swagger-ui-dist-LICENSE
 
 # Copy baked-in default configuration
 COPY --chmod=644 container-data/default-config.toml /config.toml

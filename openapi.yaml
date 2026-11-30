@@ -13,8 +13,10 @@ info:
 
     ## Getting Started
     1. Start the server: `cargo run -- --config config.toml`
-    2. Open the info page: http://127.0.0.1:3002/
-    3. Stream audio in VLC/iTunes: http://127.0.0.1:3002/stream
+    2. Open the info page: http://127.0.0.1:8284/
+    3. Stream audio in VLC/iTunes: http://127.0.0.1:8284/<stream_name>
+
+    Stream URLs follow the names you configure under `[stream.<name>]`.
 
   version: 0.1.0
   contact:
@@ -24,10 +26,10 @@ info:
     url: https://opensource.org/licenses/MIT
 
 servers:
-  - url: http://127.0.0.1:3002
-    description: Local development server
-  - url: http://localhost:3002
-    description: Local server (alternative)
+  # Relative so Swagger's "Try it out" hits whatever host and port served this
+  # spec; the default configuration listens on 8284, the E2E suite on 3002.
+  - url: /
+    description: The server serving this document
 
 tags:
   - name: streaming
@@ -40,33 +42,46 @@ tags:
     description: Server information pages
 
 paths:
-  /stream:
+  /{stream_name}:
     get:
       tags:
         - streaming
-      summary: Audio stream endpoint
+      summary: Audio stream endpoint (one path per configured stream)
       description: |
-        Main audio streaming endpoint that provides continuous MP3 audio stream.
+        Continuous audio stream for one configured stream. The path is the stream
+        name from `[stream.<name>]` in `config.toml`, so a stream declared as
+        `[stream.high]` is served at `/high`. An unconfigured name returns 404.
+
         Compatible with Icecast protocol and works with VLC, iTunes, Winamp, and other media players.
 
         ## Features
-        - Continuous MP3 stream at configured bitrate (default 128 kbps)
+        - Continuous stream at the configured bitrate and format
         - Icecast-compatible headers for metadata support
         - Automatic client timeout after 30 seconds of inactivity
-        - CORS enabled for web players
+        - CORS enabled for browser players
 
         ## Usage
         Open this URL in any media player that supports HTTP streaming.
 
       operationId: getStream
+      parameters:
+        - name: stream_name
+          in: path
+          required: true
+          description: Stream name as configured under `[stream.<name>]`, e.g. `standard`
+          schema:
+            type: string
+            pattern: '^[A-Za-z0-9_-]+$'
+            example: standard
       responses:
         '200':
           description: Successful audio stream
           headers:
             Content-Type:
-              description: MIME type of the audio stream
+              description: MIME type of the audio stream, determined by the stream's configured format
               schema:
                 type: string
+                enum: [audio/mpeg, audio/aac, audio/ogg]
                 example: audio/mpeg
             icy-name:
               description: Station name (Icecast protocol)
@@ -89,7 +104,10 @@ paths:
                 type: integer
                 example: 128
             icy-metaint:
-              description: Metadata interval for Icecast protocol
+              description: |
+                Metadata interval in bytes. Present only when the client sends
+                `Icy-MetaData: 1` **and** the stream format carries inline ICY
+                metadata (MP3 or AAC). Absent for OGG/Opus and when not requested.
               schema:
                 type: integer
                 example: 16000
@@ -109,6 +127,16 @@ paths:
                 type: string
                 format: binary
               example: <binary MP3 audio data>
+            audio/aac:
+              schema:
+                type: string
+                format: binary
+            audio/ogg:
+              schema:
+                type: string
+                format: binary
+        '404':
+          description: No stream is configured under this name
 
   /status:
     get:
@@ -116,14 +144,17 @@ paths:
         - monitoring
       summary: Server status and health check
       description: |
-        Returns server health status, buffer metrics, and station configuration.
+        Returns station configuration plus one object per configured stream.
         Useful for monitoring tools, dashboards, and automated health checks.
 
         ## Metrics Included
-        - Server operational status (online/offline)
-        - Buffer fill level (chunks and bytes)
-        - Station configuration (name, description, genre, bitrate)
-        - Uptime information (planned feature)
+        - Station configuration (name, description, genre)
+        - Per-stream name, bitrate, status (`online` / `idle` / `offline`),
+          buffer fill level (chunks and bytes), and listener count
+        - Server uptime as `Hh Mm Ss` and the running version
+
+        `idle` means no listeners are connected, so the encoder has been paused to
+        save CPU. The timeline still advances and audio resumes on connect.
 
       operationId: getStatus
       responses:
@@ -135,27 +166,26 @@ paths:
                 $ref: '#/components/schemas/ServerStatus'
               examples:
                 online:
-                  summary: Server is online and streaming
+                  summary: Two streams, one with a listener
                   value:
-                    status: online
                     station_name: My Radio Station
                     station_description: Great music 24/7
                     station_genre: Various
-                    bitrate: 128
-                    buffer_chunks: 1000
-                    buffer_bytes: 8176452
-                    uptime: unknown
-                offline:
-                  summary: Server is offline
-                  value:
-                    status: offline
-                    station_name: My Radio Station
-                    station_description: Great music 24/7
-                    station_genre: Various
-                    bitrate: 128
-                    buffer_chunks: 0
-                    buffer_bytes: 0
-                    uptime: unknown
+                    streams:
+                      - name: standard
+                        bitrate: 128
+                        status: online
+                        buffer_chunks: 600
+                        buffer_bytes: 4915200
+                        listeners: 1
+                      - name: high
+                        bitrate: 320
+                        status: idle
+                        buffer_chunks: 0
+                        buffer_bytes: 0
+                        listeners: 0
+                    uptime: 2h 14m 9s
+                    version: funkstrom/1.7.1
 
   /current:
     get:
@@ -277,26 +307,52 @@ paths:
                 </body>
                 </html>
 
+  /api-docs:
+    get:
+      tags:
+        - info
+      summary: Interactive API documentation (Swagger UI)
+      description: |
+        Serves the Swagger UI page for this specification. The page loads the
+        spec from `/api-docs/openapi.yaml` and its assets from
+        `/api-docs/swagger-ui.css` and `/api-docs/swagger-ui-bundle.js`.
+      operationId: getApiDocs
+      responses:
+        '200':
+          description: Swagger UI HTML page
+          content:
+            text/html:
+              schema:
+                type: string
+
+  /api-docs/openapi.yaml:
+    get:
+      tags:
+        - info
+      summary: This OpenAPI specification
+      description: The machine-readable specification that describes this API.
+      operationId: getOpenApiSpec
+      responses:
+        '200':
+          description: OpenAPI 3.0 document
+          content:
+            application/x-yaml:
+              schema:
+                type: string
+
 components:
   schemas:
     ServerStatus:
       type: object
-      description: Server status and metrics
+      description: Station configuration plus one status object per configured stream
       required:
-        - status
         - station_name
         - station_description
         - station_genre
-        - bitrate
-        - buffer_chunks
-        - buffer_bytes
+        - streams
         - uptime
+        - version
       properties:
-        status:
-          type: string
-          enum: [online, offline]
-          description: Server operational status
-          example: online
         station_name:
           type: string
           description: Radio station name
@@ -309,6 +365,35 @@ components:
           type: string
           description: Station genre
           example: Various
+        streams:
+          type: array
+          description: Status of every configured stream, in configuration order
+          items:
+            $ref: '#/components/schemas/StreamStatus'
+        uptime:
+          type: string
+          description: Server uptime rendered as `Hh Mm Ss`
+          example: 2h 14m 9s
+        version:
+          type: string
+          description: Running server version
+          example: funkstrom/1.7.1
+
+    StreamStatus:
+      type: object
+      description: Runtime status of a single configured stream
+      required:
+        - name
+        - bitrate
+        - status
+        - buffer_chunks
+        - buffer_bytes
+        - listeners
+      properties:
+        name:
+          type: string
+          description: Stream name as configured under `[stream.<name>]`
+          example: standard
         bitrate:
           type: integer
           format: int32
@@ -316,24 +401,31 @@ components:
           example: 128
           minimum: 32
           maximum: 320
+        status:
+          type: string
+          enum: [online, idle, offline]
+          description: |
+            `online` while encoding, `idle` while paused because nobody is
+            listening (audio resumes on connect), `offline` when disabled.
+          example: online
         buffer_chunks:
           type: integer
           format: int32
-          description: Number of audio chunks in circular buffer
-          example: 1000
+          description: Number of audio chunks currently in the ring buffer
+          example: 600
           minimum: 0
-          maximum: 1000
         buffer_bytes:
           type: integer
           format: int64
-          description: Total bytes of audio data in buffer
-          example: 8176452
+          description: Total bytes of audio data currently in the ring buffer
+          example: 4915200
           minimum: 0
-          maximum: 52428800
-        uptime:
-          type: string
-          description: Server uptime (not yet implemented)
-          example: unknown
+        listeners:
+          type: integer
+          format: int32
+          description: Number of listeners connected to this stream
+          example: 1
+          minimum: 0
 
     TrackMetadata:
       type: object
@@ -365,14 +457,18 @@ components:
     ServerOnlineStatus:
       summary: Server is online
       value:
-        status: online
         station_name: My Radio Station
         station_description: Great music 24/7
         station_genre: Various
-        bitrate: 128
-        buffer_chunks: 1000
-        buffer_bytes: 8176452
-        uptime: unknown
+        streams:
+          - name: standard
+            bitrate: 128
+            status: online
+            buffer_chunks: 600
+            buffer_bytes: 4915200
+            listeners: 1
+        uptime: 2h 14m 9s
+        version: funkstrom/1.7.1
 
     CurrentTrackWithTags:
       summary: Track with complete metadata

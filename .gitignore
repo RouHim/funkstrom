@@ -12,3 +12,16 @@ config.toml
 .impeccable/tools/
 .impeccable/mocks/
 .impeccable/build/
+
+# Editor and OS junk
+.vscode/
+.DS_Store
+Thumbs.db
+
+# SQLite sidecars (the DB lives in /data, but be explicit)
+*.db-wal
+*.db-shm
+
+# Merge leftovers
+*.orig
+*.rej

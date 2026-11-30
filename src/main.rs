@@ -196,8 +196,7 @@ fn setup_audio_pipeline(
     db: LibraryDatabase,
     schedule_rx: Option<Receiver<PlaylistCommand>>,
 ) -> Result<AudioPipeline, Box<dyn std::error::Error + Send + Sync>> {
-    let music_dir = PathBuf::from(&config.library.music_directory);
-    let audio_reader = AudioReader::new(music_dir, config.library.shuffle, db)?;
+    let audio_reader = AudioReader::new(config.library.shuffle, db)?;
 
     let initial_playlist = audio_reader.build_playlist();
 
@@ -255,7 +254,7 @@ fn setup_audio_pipeline(
 
         let listeners = Listeners::new();
         let is_paused = Arc::new(AtomicBool::new(false));
-        let buffer = FanoutBuffer::new(1000, 50 * 1024 * 1024).shared();
+        let buffer = FanoutBuffer::default().shared();
 
         audio_processor.check_ffmpeg_available()?;
 

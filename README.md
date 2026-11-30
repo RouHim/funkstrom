@@ -11,12 +11,12 @@ I wanted a simple, self-hosted radio streaming solution that could handle contin
 
 ## How it works
 
-Funkstrom reads audio files from your configured music directory, transcodes them to MP3 using FFmpeg, and streams them continuously to connected clients via the Icecast protocol. It maintains a circular buffer for smooth playback, extracts metadata from audio files, and serves multiple clients simultaneously. The server provides a web interface for monitoring, current track information, and API endpoints for integration.
+Funkstrom reads audio files from your configured music directory, transcodes them to the configured output format (MP3/AAC/Opus/OGG) using FFmpeg, and streams them continuously to connected clients via the Icecast protocol. It maintains a circular buffer for smooth playback, extracts metadata from audio files, and serves multiple clients simultaneously. The server provides a web interface for monitoring, current track information, and API endpoints for integration.
 
 ## Features
 
 - **Icecast Streaming**: Full Icecast protocol support for compatibility with VLC, iTunes, Winamp, and more
-- **Automatic Transcoding**: Converts audio to MP3 via FFmpeg for universal compatibility
+- **Automatic Transcoding**: Converts audio to the configured output format (MP3/AAC/Opus/OGG) via FFmpeg
 - **Metadata Extraction**: Reads ID3 tags and other metadata from audio files
 - **Circular Buffer**: Smooth continuous playback without gaps
 - **Multiple Clients**: Serve unlimited simultaneous listeners
@@ -81,20 +81,30 @@ docker restart funkstrom
 
 #### Prerequisites
 
-- Rust 1.70+ (for building from source)
-- FFmpeg
+- Rust 1.85+ (for building from source)
+- FFmpeg **and ffprobe** (both are required: durations are read with `ffprobe`)
 
 #### Installation
 
 Download the latest release for your system from the [releases page](https://github.com/RouHim/funkstrom/releases):
 
 ```bash
-# Assuming you run a x86/x64 system, if not adjust the binary name to download
+# Prebuilt binaries exist for Linux only: x86_64 and aarch64 (static musl).
+# Adjust the asset name below for your architecture.
 LATEST_VERSION=$(curl -L -s -H 'Accept: application/json' https://github.com/RouHim/funkstrom/releases/latest | \
 sed -e 's/.*"tag_name":"\([^"]*\)".*/\1/') && \
 curl -L -o funkstrom https://github.com/RouHim/funkstrom/releases/download/$LATEST_VERSION/funkstrom-x86_64-unknown-linux-musl && \
 chmod +x funkstrom
 ```
+
+#### Supported platforms
+
+| Platform | Support |
+| --- | --- |
+| Linux x86_64 (static musl) | Prebuilt binary: `funkstrom-x86_64-unknown-linux-musl` |
+| Linux aarch64 (static musl) | Prebuilt binary: `funkstrom-aarch64-unknown-linux-musl` |
+| Container | OCI images for `linux/amd64` and `linux/arm64` |
+| Windows / macOS | No prebuilt binary; build from source |
 
 Or build from source:
 
@@ -105,26 +115,28 @@ cargo build --release
 Start the server:
 
 ```bash
-./funkstrom --config config.toml
+./target/release/funkstrom --config config.toml
 ```
 
-Then open your browser at `http://127.0.0.1:8284/` or stream audio at `http://127.0.0.1:8284/stream`
+Then open your browser at `http://127.0.0.1:8284/` or stream audio at `http://127.0.0.1:8284/standard`
+
+> Stream URLs follow your stream names: the sample config below defines `[stream.standard]`, so the
+> stream is served at `/standard`. The server binds `0.0.0.0`; there is no `bind_address` option.
 
 ### Configuration
 
-> The detail configuration documentation could be found [here](docs/configuration.md)
+> Detailed configuration reference: [`docs/configuration.md`](docs/configuration.md)
+> How the broadcasting model works: [`docs/general.md`](docs/general.md)
 
 Create a configuration file `config.toml`:
 
 ```toml
 [server]
 port = 8284
-bind_address = "127.0.0.1"
 
 [library]
 music_directory = "/path/to/music"
 shuffle = true
-repeat = true
 
 [stream.standard]
 bitrate = 128
@@ -145,7 +157,7 @@ genre = "Various"
 # Start the server first
 nohup cargo run -- --config e2e/ci-config.toml &
 
-# Basic suite (16 tests)
+# Basic suite (24 tests)
 ./e2e/test.sh
 
 # Multi-listener sync suite
@@ -153,3 +165,10 @@ nohup cargo run -- --config e2e/ci-config.toml &
 ```
 
 Both use `e2e/ci-config.toml` (port 3002). Requires `curl`, `jq`, and a `test_music` directory.
+
+## License
+
+MIT - see [LICENSE](LICENSE). Bundled assets keep their own terms:
+
+- [Archivo](https://fonts.google.com/specimen/Archivo) font - SIL Open Font License, see [archivo-LICENSE.txt](archivo-LICENSE.txt)
+- [Swagger UI](https://swagger.io/tools/swagger-ui/) - Apache-2.0, see [swagger-ui-dist-LICENSE](swagger-ui-dist-LICENSE)

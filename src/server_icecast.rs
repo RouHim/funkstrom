@@ -147,8 +147,12 @@ impl<T> ReceiverStream<T> {
 impl<T> Stream for ReceiverStream<T> {
     type Item = T;
     fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<T>> {
-        let mut rx = self.get_mut().rx.lock().expect("receiver mutex poisoned");
-        rx.poll_recv(cx)
+        // A poisoned receiver means the producing side panicked, so the stream is
+        // already dead. Ending it cleanly beats unwinding inside a connection task.
+        match self.get_mut().rx.lock() {
+            Ok(mut rx) => rx.poll_recv(cx),
+            Err(_) => Poll::Ready(None),
+        }
     }
 }
 
@@ -304,7 +308,10 @@ impl IcecastServer {
             .endpoint(&stream_name)
             .ok_or_else(warp::reject::not_found)?;
 
-        log::info!("New client connected for stream '{}'", stream_name);
+        log::info!(
+            "New client connected for stream '{}'",
+            log_safe(&stream_name)
+        );
 
         let user_agent = headers
             .get("user-agent")

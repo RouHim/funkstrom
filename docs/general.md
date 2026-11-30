@@ -80,10 +80,11 @@ Programs let you schedule specific content to play at certain times, creating a 
 
    Example: Stream techno sets every Friday night at 10 PM for 4 hours.
 
-Programs use cron-style scheduling, which sounds technical but is actually simple:
-- `0 7 * * 1-5` = 7:00 AM, Monday through Friday
-- `0 22 * * 5,6` = 10:00 PM, Friday and Saturday
-- `0 14 * * 0` = 2:00 PM, Sunday
+Programs use cron-style scheduling, which sounds technical but is actually simple. The fields are
+`second minute hour day month weekday`, and weekdays are written as names:
+- `0 0 7 * * MON-FRI` = 7:00 AM, Monday through Friday
+- `0 0 22 * * FRI,SAT` = 10:00 PM, Friday and Saturday
+- `0 0 14 * * SUN` = 2:00 PM, Sunday
 
 When a program isn't running, your regular music library plays instead.
 

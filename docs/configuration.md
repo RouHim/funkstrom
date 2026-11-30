@@ -32,13 +32,11 @@ public_url = "http://127.0.0.1:8284"
 [library]
 music_directory = "/path/to/your/music"
 shuffle = true
-repeat = true
 
 [station]
 name = "My Radio"
 description = "My personal radio station"
 genre = "Various"
-url = "http://localhost:8284"
 
 [stream.default]
 bitrate = 128
@@ -136,7 +134,6 @@ The `[library]` section defines your music collection and playback behavior.
 | ----------------- | ------- | -------- | ------- | ------------------------- |
 | `music_directory` | string  | Yes      | -       | Path to music files       |
 | `shuffle`         | boolean | Yes      | -       | Shuffle playback order    |
-| `repeat`          | boolean | Yes      | -       | Repeat when playlist ends |
 
 ### Details
 
@@ -157,16 +154,8 @@ Controls whether tracks are played in random order or sequentially by filename.
 - **Values**:
   - `true` - Randomize playback order (recommended for music variety)
   - `false` - Play tracks in alphabetical/directory order
-- **Behavior**: Shuffle order is maintained in the database and consistent across restarts
-
-#### `repeat`
-
-Controls whether playback loops back to the beginning when all tracks have been played.
-
-- **Values**:
-  - `true` - Restart from beginning when reaching the end (recommended for continuous streaming)
-  - `false` - Stop playback when all tracks are exhausted
-- **Use case**: Set to `true` for 24/7 operation
+- **Behavior**: The order is reshuffled each time the server starts; only the track
+  library is persisted, not the shuffle order.
 
 ### Example
 
@@ -174,7 +163,6 @@ Controls whether playback loops back to the beginning when all tracks have been 
 [library]
 music_directory = "/home/radio/music"
 shuffle = true
-repeat = true
 ```
 
 ## Station Configuration
@@ -188,7 +176,6 @@ The `[station]` section provides metadata about your radio station that is sent 
 | `name`        | string | Yes      | -       | Station display name |
 | `description` | string | Yes      | -       | Station description  |
 | `genre`       | string | Yes      | -       | Music genre category |
-| `url`         | string | Yes      | -       | Station website URL  |
 
 ### Details
 
@@ -213,15 +200,6 @@ The primary music genre of your station.
 - **Purpose**: Helps listeners discover your station by genre
 - **Examples**: `"Electronic"`, `"Jazz"`, `"Rock"`, `"Various"`, `"Techno"`
 
-#### `url`
-
-The web URL where listeners can find more information about your station.
-
-- **Format**: Full URL including protocol
-- **Examples**:
-  - `"http://localhost:8284"` (for local testing)
-  - `"https://radio.example.com"`
-
 ### Example
 
 ```toml
@@ -229,7 +207,6 @@ The web URL where listeners can find more information about your station.
 name = "Deep Sea Radio"
 description = "Oceanic electronic beats"
 genre = "Electronic"
-url = "http://localhost:8284"
 ```
 
 ## Stream Configuration
@@ -424,13 +401,16 @@ Whether this program is enabled for scheduling.
 
 A cron expression defining when the program should start.
 
-- **Format**: `"minute hour day month weekday"`
+- **Format**: `"second minute hour day month weekday [year]"` — six fields, the year is optional.
+  This is the field order used by the `cron` crate, **not** the classic five-field crontab order.
+- **Weekdays**: use names (`MON`, `TUE`, `WED`, `THU`, `FRI`, `SAT`, `SUN`). Numeric weekdays
+  start at `1` = Sunday, so `1-5` means Sunday through Thursday, not Monday through Friday.
 - **Examples**:
-  - `"0 6 * * 1-5"` - 6:00 AM Monday through Friday
-  - `"0 19 * * *"` - 7:00 PM every day
-  - `"0 22 * * 5,6"` - 10:00 PM on Friday and Saturday
-  - `"0 14 * * 6"` - 2:00 PM on Saturdays
-  - `"*/30 * * * *"` - Every 30 minutes
+  - `"0 0 6 * * MON-FRI"` - 6:00 AM Monday through Friday
+  - `"0 0 19 * * *"` - 7:00 PM every day
+  - `"0 0 22 * * FRI,SAT"` - 10:00 PM on Friday and Saturday
+  - `"0 0 14 * * SAT"` - 2:00 PM on Saturdays
+  - `"0 */30 * * * *"` - Every 30 minutes
 - **Validation**: Cron expression is validated on startup; invalid expressions cause program to be skipped
 
 #### `duration`
@@ -523,7 +503,7 @@ When using liveset programs, you can specify any of these genre tags (case-insen
 [[schedule.programs]]
 name = "Morning Show"
 active = true
-cron = "0 6 * * 1-5"  # 6 AM, Monday-Friday
+cron = "0 0 6 * * MON-FRI"  # 6 AM, Monday-Friday
 duration = "180m"  # 3 hours
 type = "playlist"
 playlist = "/path/to/playlists/morning.m3u"
@@ -535,7 +515,7 @@ playlist = "/path/to/playlists/morning.m3u"
 [[schedule.programs]]
 name = "Evening Jazz"
 active = true
-cron = "0 19 * * *"  # 7 PM daily
+cron = "0 0 19 * * *"  # 7 PM daily
 duration = "2h"
 type = "playlist"
 playlist = "/path/to/playlists/jazz.m3u"
@@ -547,7 +527,7 @@ playlist = "/path/to/playlists/jazz.m3u"
 [[schedule.programs]]
 name = "Weekend Mix"
 active = true
-cron = "0 10 * * 6,0"  # 10 AM Saturday and Sunday
+cron = "0 0 10 * * SAT,SUN"  # 10 AM Saturday and Sunday
 duration = "4h"
 type = "playlist"
 playlist = "/path/to/playlists/weekend.m3u"
@@ -561,7 +541,7 @@ playlist = "/path/to/playlists/weekend.m3u"
 [[schedule.programs]]
 name = "Techno Night"
 active = true
-cron = "0 22 * * 5,6"  # 10 PM Friday and Saturday
+cron = "0 0 22 * * FRI,SAT"  # 10 PM Friday and Saturday
 duration = "4h"
 type = "liveset"
 genres = ["techno", "techhouse", "dubtechno"]
@@ -573,7 +553,7 @@ genres = ["techno", "techhouse", "dubtechno"]
 [[schedule.programs]]
 name = "Electronic Morning"
 active = true
-cron = "0 8 * * 0"  # 8 AM Sundays
+cron = "0 0 8 * * SUN"  # 8 AM Sundays
 duration = "2h"
 type = "liveset"
 genres = ["ambient", "chillout", "downtempo"]
@@ -585,7 +565,7 @@ genres = ["ambient", "chillout", "downtempo"]
 [[schedule.programs]]
 name = "Deep House Session"
 active = true
-cron = "0 14 * * 6"  # 2 PM Saturdays
+cron = "0 0 14 * * SAT"  # 2 PM Saturdays
 duration = "3h"
 type = "liveset"
 genres = ["deephouse", "house", "organichouse"]
@@ -597,7 +577,7 @@ genres = ["deephouse", "house", "organichouse"]
 [[schedule.programs]]
 name = "Electronic Mix"
 active = true
-cron = "0 20 * * *"  # 8 PM daily
+cron = "0 0 20 * * *"  # 8 PM daily
 duration = "2h"
 type = "liveset"
 genres = []  # Empty array = fetch from all genres
@@ -1033,7 +1013,7 @@ Yes! Use a cron expression that runs multiple times:
 ```toml
 [[schedule.programs]]
 name = "Hourly News"
-cron = "0 * * * *"  # Every hour on the hour
+cron = "0 0 * * * *"  # Every hour on the hour
 duration = "5m"
 type = "playlist"
 playlist = "/playlists/news.m3u"
@@ -1081,13 +1061,11 @@ public_url = "http://127.0.0.1:8284"
 [library]
 music_directory = "/home/user/Music"
 shuffle = true
-repeat = true
 
 [station]
 name = "My Radio"
 description = "Personal radio station"
 genre = "Various"
-url = "http://localhost:8284"
 
 [stream.default]
 bitrate = 128
@@ -1110,13 +1088,11 @@ ffmpeg_path = "/usr/bin/ffmpeg"
 [library]
 music_directory = "/var/radio/music"
 shuffle = true
-repeat = true
 
 [station]
 name = "Deep Sea Radio"
 description = "Electronic music from the depths"
 genre = "Electronic"
-url = "https://radio.example.com"
 
 # High quality for desktop listeners
 [stream.high]
@@ -1156,13 +1132,11 @@ ffmpeg_path = "/usr/bin/ffmpeg"
 [library]
 music_directory = "/var/radio/music"
 shuffle = true
-repeat = true
 
 [station]
 name = "Deep Sea Radio"
 description = "Electronic music and curated shows"
 genre = "Electronic"
-url = "https://radio.example.com"
 
 [stream.high]
 bitrate = 320
@@ -1189,7 +1163,7 @@ enabled = true
 [[schedule.programs]]
 name = "Morning Drive"
 active = true
-cron = "0 7 * * 1-5"
+cron = "0 0 7 * * MON-FRI"
 duration = "180m"
 type = "playlist"
 playlist = "/var/radio/playlists/morning.m3u"
@@ -1198,7 +1172,7 @@ playlist = "/var/radio/playlists/morning.m3u"
 [[schedule.programs]]
 name = "Techno Night"
 active = true
-cron = "0 22 * * 5,6"
+cron = "0 0 22 * * FRI,SAT"
 duration = "4h"
 type = "liveset"
 genres = ["techno", "techhouse", "dubtechno"]
@@ -1207,7 +1181,7 @@ genres = ["techno", "techhouse", "dubtechno"]
 [[schedule.programs]]
 name = "Sunday Chill"
 active = true
-cron = "0 10 * * 0"
+cron = "0 0 10 * * SUN"
 duration = "3h"
 type = "liveset"
 genres = ["ambient", "chillout", "downtempo"]

@@ -62,9 +62,28 @@ pub(crate) fn extract_cover_from_file(path: &std::path::Path) -> Option<(Vec<u8>
     let mime: &'static str = cover.mime_type.into();
     Some((cover.data.to_vec(), mime.to_string()))
 }
+/// Strip the characters that delimit ICY metadata fields.
+///
+/// A title containing `'` or `;` could otherwise forge additional fields for the
+/// player, so both are neutralised before the block is built. They are replaced
+/// one-for-one with a space, keeping the byte length (and block count) stable.
+fn sanitize_icy_field(value: &str) -> String {
+    value
+        .chars()
+        .map(|ch| match ch {
+            '\'' | ';' | '\r' | '\n' => ' ',
+            other => other,
+        })
+        .collect()
+}
+
 fn build_icy_metadata_block(artist_title: &str, stream_url: Option<&str>) -> Vec<u8> {
     let stream_url = stream_url.unwrap_or("");
-    let stream_title = format!("StreamTitle='{}';StreamUrl='{}';", artist_title, stream_url);
+    let stream_title = format!(
+        "StreamTitle='{}';StreamUrl='{}';",
+        sanitize_icy_field(artist_title),
+        sanitize_icy_field(stream_url)
+    );
     let len = stream_title.len();
     let blocks = len.div_ceil(16).min(255) as u8;
     let padded_len = blocks as usize * 16;
@@ -162,6 +181,8 @@ fn escape_html(value: &str) -> String {
 }
 
 /// Render the info page HTML by substituting placeholders in the template via string replacement.
+///
+/// Every interpolated value is HTML-escaped (see [`escape_html`]).
 pub(crate) fn render_info_page(ctx: &InfoPageContext, template: &str) -> String {
     let mut html = template.to_owned();
 
@@ -636,6 +657,31 @@ mod tests {
         assert_eq!(rendered.matches("data-stream-name=").count(), 2);
         assert!(rendered.contains("Funkstrom"));
         assert!(rendered.contains("Now Playing"));
+    }
+
+    #[test]
+    fn given_markup_in_track_metadata_when_rendering_then_every_value_is_html_escaped() {
+        let mut ctx = info_page_context_with_streams(vec![stream_link(
+            "main",
+            128,
+            "/stream\"><script>alert(1)</script>",
+        )]);
+        // Track metadata reaches the page from ID3 tags and from the hearthis.at API.
+        ctx.track_title = "<img src=x onerror=alert('title')>".to_string();
+        ctx.track_artist = "</script><script>alert(1)</script>".to_string();
+        ctx.album = "Tom & Jerry's \"Best\"".to_string();
+        ctx.station_description = "<b>not bold</b>".to_string();
+
+        let rendered = render_info_page(&ctx, include_str!("../templates/info.html"));
+
+        assert!(
+            !rendered.contains("<script>alert(1)</script>"),
+            "track metadata must never reach the page as live markup"
+        );
+        assert!(!rendered.contains("<img src=x"));
+        assert!(!rendered.contains("<b>not bold</b>"));
+        assert!(rendered.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
+        assert!(rendered.contains("Tom &amp; Jerry&#x27;s &quot;Best&quot;"));
     }
 
     #[test]

@@ -1,10 +1,10 @@
 use crate::format::Format;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 
-#[derive(Debug, Deserialize, Serialize, Clone)]
+#[derive(Debug, Deserialize, Clone)]
 pub struct Config {
     pub server: ServerConfig,
     pub library: LibraryConfig,
@@ -15,21 +15,20 @@ pub struct Config {
     pub schedule: Option<ScheduleConfig>,
 }
 
-#[derive(Debug, Deserialize, Serialize, Clone)]
+#[derive(Debug, Deserialize, Clone)]
 pub struct ServerConfig {
     pub port: u16,
     pub public_url: Option<String>,
     pub ffmpeg_path: Option<String>,
 }
 
-#[derive(Debug, Deserialize, Serialize, Clone)]
+#[derive(Debug, Deserialize, Clone)]
 pub struct LibraryConfig {
     pub music_directory: String,
     pub shuffle: bool,
-    pub repeat: bool,
 }
 
-#[derive(Debug, Deserialize, Serialize, Clone)]
+#[derive(Debug, Deserialize, Clone)]
 pub struct StationConfig {
     pub name: String,
     pub description: String,
@@ -41,7 +40,7 @@ pub struct StationConfig {
 /// The format is parsed when the configuration is loaded, so an unsupported
 /// name fails startup instead of being silently encoded as mp3.
 /// Stream names must contain only alphanumeric characters, underscores, or hyphens
-#[derive(Debug, Deserialize, Serialize, Clone)]
+#[derive(Debug, Deserialize, Clone)]
 pub struct StreamConfig {
     pub bitrate: u32,
     pub format: Format,
@@ -79,12 +78,12 @@ impl StreamConfig {
     }
 }
 
-#[derive(Debug, Deserialize, Serialize, Clone)]
+#[derive(Debug, Deserialize, Clone)]
 pub struct ScheduleConfig {
     pub programs: Vec<ScheduleProgram>,
 }
 
-#[derive(Debug, Deserialize, Serialize, Clone)]
+#[derive(Debug, Deserialize, Clone)]
 pub struct ScheduleProgram {
     pub name: String,
     pub active: bool,
@@ -208,7 +207,6 @@ impl Default for Config {
             library: LibraryConfig {
                 music_directory: "/path/to/music".to_string(),
                 shuffle: true,
-                repeat: true,
             },
             station: StationConfig {
                 name: "My Radio Station".to_string(),
@@ -346,7 +344,6 @@ public_url = "http://example.com:8284"
 [library]
 music_directory = "/music"
 shuffle = true
-repeat = true
 
 [station]
 name = "Test Radio"
@@ -391,7 +388,6 @@ public_url = "http://example.com:8284"
 [library]
 music_directory = "/music"
 shuffle = true
-repeat = true
 
 [station]
 name = "Test Radio"
@@ -441,7 +437,6 @@ port = 3002
 [library]
 music_directory = "/music"
 shuffle = false
-repeat = true
 
 [stream.odd]
 bitrate = 192
@@ -475,7 +470,6 @@ port = 3002
 [library]
 music_directory = "/music"
 shuffle = false
-repeat = true
 
 [stream.odd]
 bitrate = 192
@@ -643,12 +637,13 @@ genre = "Test"
     #[test]
     fn test_example_config_file_is_valid() {
         // Test that config.toml.example parses correctly
-        let config_path = PathBuf::from("config.toml.example");
+        let config_path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("config.toml.example");
 
-        if !config_path.exists() {
-            // Skip test if example file doesn't exist
-            return;
-        }
+        assert!(
+            config_path.exists(),
+            "config.toml.example must exist at {:?} - this test is the only contract on the shipped example",
+            config_path
+        );
 
         let result = Config::from_file(&config_path);
 
@@ -666,6 +661,16 @@ genre = "Test"
                             "Program '{}' validation failed: {:?}",
                             program.name,
                             program.validate().err()
+                        );
+
+                        // The shipped example must use cron syntax the scheduler
+                        // actually accepts; every documented example once used the
+                        // five-field crontab order and was rejected at startup.
+                        assert!(
+                            program.cron.parse::<cron::Schedule>().is_ok(),
+                            "Program '{}' has a cron expression the scheduler rejects: {:?}",
+                            program.name,
+                            program.cron
                         );
 
                         // Track program types found
@@ -716,7 +721,6 @@ public_url = "http://radio.example.com:8284"
 [library]
 music_directory = "/music"
 shuffle = true
-repeat = true
 
 [station]
 name = "Test Radio"
@@ -746,7 +750,6 @@ port = 8284
 [library]
 music_directory = "/music"
 shuffle = true
-repeat = true
 
 [station]
 name = "Test Radio"
@@ -773,7 +776,6 @@ port = 8284
 [library]
 music_directory = "/music"
 shuffle = true
-repeat = true
 
 [station]
 name = "Test Radio"

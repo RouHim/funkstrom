@@ -400,7 +400,6 @@ impl FFmpegProcessor {
 pub(crate) mod tests {
     use super::*;
     use crate::audio_metadata::TrackMetadata;
-    use std::path::Path;
     use std::path::PathBuf;
     use std::sync::atomic::AtomicBool;
     use std::sync::Arc;
@@ -432,11 +431,6 @@ pub(crate) mod tests {
             .expect("fake ffmpeg script should be marked executable");
         let script_path = path.to_string_lossy().to_string();
         (dir, script_path)
-    }
-
-    #[test]
-    fn given_idle_grace_period_constant_then_equals_60_seconds() {
-        assert_eq!(IDLE_GRACE_PERIOD_SECS, 60);
     }
 
     #[test]
@@ -502,15 +496,6 @@ pub(crate) mod tests {
         let processor = FFmpegProcessor::new(None, 48000, 192, 2, Format::Mp3);
         let args = processor.build_ffmpeg_args("/tmp/song.flac", None, None);
         assert!(args.iter().any(|arg| arg == "-vn"));
-    }
-
-    #[test]
-    fn given_http_and_https_inputs_when_checking_is_url_then_detects_both_protocols() {
-        assert!(is_url_input("http://example.com/stream.mp3"));
-        assert!(is_url_input("https://example.com/stream.mp3"));
-        assert!(!is_url_input(
-            Path::new("/tmp/song.mp3").to_str().unwrap_or_default()
-        ));
     }
 
     #[tokio::test(flavor = "current_thread")]

@@ -26,9 +26,6 @@ music_directory = "/path/to/music"
 # Shuffle playback order
 shuffle = true
 
-# Repeat playlist when it ends
-repeat = true
-
 # ============================================================================
 # Station Information
 # ============================================================================
@@ -115,12 +112,13 @@ name = "Morning Show"
 # Enable or disable this program
 active = false
 
-# Cron expression (minute hour day month weekday)
-# Example: "0 6 * * 1-5" = 6:00 AM Monday-Friday
-cron = "0 6 * * 1-5"
+# Cron expression: second minute hour day month weekday [year]
+# Weekdays are named (MON, TUE, ...) to avoid the 1=Sunday numbering trap.
+# Example: "0 0 6 * * MON-FRI" = 6:00 AM Monday-Friday
+cron = "0 0 6 * * MON-FRI"
 
 # How long the program should run
-# Format: "1h", "30m", "2h30m", etc.
+# Format: a single unit only - "1h", "30m", "150m" (combined forms like "2h30m" are rejected)
 duration = "3h"
 
 # Program type (optional, defaults to "playlist")
@@ -132,7 +130,7 @@ playlist = "/path/to/playlists/morning.m3u"
 [[schedule.programs]]
 name = "Evening Jazz"
 active = false
-cron = "0 19 * * *"
+cron = "0 0 19 * * *"
 duration = "2h"
 type = "playlist"
 playlist = "/path/to/playlists/jazz.m3u"
@@ -170,7 +168,7 @@ name = "Techno Night"
 active = false
 
 # Every Friday and Saturday at 10 PM
-cron = "0 22 * * 5,6"
+cron = "0 0 22 * * FRI,SAT"
 
 # Duration
 duration = "4h"
@@ -185,7 +183,7 @@ genres = ["techno", "techhouse", "dubtechno"]
 [[schedule.programs]]
 name = "Electronic Morning"
 active = false
-cron = "0 8 * * 0"  # Sunday mornings at 8 AM
+cron = "0 0 8 * * SUN"  # Sunday mornings at 8 AM
 duration = "2h"
 type = "liveset"
 # Empty genres array fetches from general feed (all genres)
@@ -194,7 +192,7 @@ genres = []
 [[schedule.programs]]
 name = "Deep House Session"
 active = false
-cron = "0 14 * * 6"  # Saturday afternoons at 2 PM
+cron = "0 0 14 * * SAT"  # Saturday afternoons at 2 PM
 duration = "3h"
 type = "liveset"
 genres = ["deephouse", "house", "organichouse"]

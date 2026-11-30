@@ -9,17 +9,17 @@ on:
       - reopened
   workflow_dispatch:
 
+# Least privilege by default; the release and container jobs opt back in below.
 permissions:
-  contents: write
-  issues: write
-  packages: write
-  pull-requests: write
+  contents: read
 
 jobs:
   lint-format:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -31,12 +31,14 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: Clippy lints
-        run: cargo clippy -- -D warnings
+        run: cargo clippy --all-targets -- -D warnings
 
   rust-tests:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -45,6 +47,14 @@ jobs:
       - name: Install ffmpeg
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
 
+      - name: Install cargo-audit
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+
+      - name: Audit dependencies for known advisories
+        run: cargo audit
+
       - name: Run tests
         run: cargo test
 
@@ -52,6 +62,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -96,6 +108,8 @@ jobs:
   create-release:
     needs: [lint-format, rust-tests, e2e-tests]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Checkout
         if: github.ref == 'refs/heads/main'
@@ -130,6 +144,8 @@ jobs:
   build-binaries:
     needs: [create-release]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     if: github.ref == 'refs/heads/main'
     strategy:
       matrix:
@@ -144,6 +160,8 @@ jobs:
       image: ${{ matrix.image }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
         with:
           fetch-depth: 0
 
@@ -176,6 +194,9 @@ jobs:
   build-container:
     needs: [lint-format, rust-tests, e2e-tests]
     if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      packages: write
     strategy:
       matrix:
         include:
@@ -188,6 +209,8 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Prepare registry namespace
         id: registry
@@ -223,6 +246,9 @@ jobs:
     needs: [build-container]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     steps:
       - name: Prepare registry namespace
         id: registry

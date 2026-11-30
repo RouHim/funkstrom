@@ -253,7 +253,15 @@ mod tests {
             let mut cursor = ListenerCursor { next_seq: 0 };
             let mut received = Vec::new();
 
+            // Bounded so a dropped chunk fails the test instead of hanging CI.
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
             while received.len() < 100 {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "reader received only {} of 100 chunks within 5s",
+                    received.len()
+                );
+
                 let chunk = {
                     let guard = reader_buffer.read().unwrap();
                     guard.read_from_cursor(&mut cursor)

@@ -74,6 +74,31 @@ mod tests {
     }
 
     #[test]
+    fn given_repository_playlist_fixture_when_parsed_then_relative_entries_resolve() {
+        // The committed fixtures are the only sample of the playlist-program
+        // feature; this pins that their relative `../test_music/` entries resolve.
+        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("test_playlists/morning.m3u");
+        assert!(
+            fixture.exists(),
+            "expected the committed playlist fixture at {fixture:?}"
+        );
+
+        let paths = M3uParser::parse(&fixture).expect("fixture playlist should parse");
+
+        assert_eq!(paths.len(), 2);
+        for path in &paths {
+            assert!(
+                path.starts_with(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("test_playlists")),
+                "relative entries must resolve inside the playlist directory: {path:?}"
+            );
+            assert!(
+                path.exists(),
+                "fixture entry should exist on disk: {path:?}"
+            );
+        }
+    }
+
+    #[test]
     fn given_simple_m3u_playlist_when_parsed_then_returns_all_tracks() {
         let temp_dir = TempDir::new().unwrap();
         let tracks = given_test_tracks_in_directory(temp_dir.path(), 3);
