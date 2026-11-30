@@ -1,3 +1,9 @@
+## [1.7.2](https://github.com/RouHim/funkstrom/compare/1.7.1...1.7.2) (2026-11-30)
+
+### Bug Fixes
+
+* **security:** close XSS, stalled-listener memory growth and path leak ([3a3a578](https://github.com/RouHim/funkstrom/commit/3a3a578f4b39678d2d3af6e1cc7bf1bcba23d9c8))
+
 ## [1.7.1](https://github.com/RouHim/funkstrom/compare/1.7.0...1.7.1) (2026-11-30)
 
 ### Bug Fixes
