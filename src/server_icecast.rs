@@ -1,22 +1,25 @@
 use crate::fanout_buffer::SharedFanoutBuffer;
 use crate::playback_director::TimelineSnapshot;
 use crate::server_swagger;
+use bytes::Bytes;
 
 use crate::format::Format;
-use crate::listeners::{ListenerGuard, Listeners};
+use crate::icy::{IcyWriter, METADATA_INTERVAL};
+use crate::listener_session::{ListenerSession, LISTENER_IDLE_TIMEOUT};
+use crate::listeners::Listeners;
 use futures_core::Stream;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::sync::{mpsc, watch};
 use warp::{http::HeaderMap, Filter, Reply};
 
 pub(crate) use crate::icy::{
-    extract_cover_from_file, process_audio_with_icy, render_info_page, InfoPageContext,
-    StatusResponse, StreamLink, StreamStatus,
+    extract_cover_from_file, render_info_page, InfoPageContext, StatusResponse, StreamLink,
+    StreamStatus,
 };
 
 // JSON response structures for serialization
@@ -298,70 +301,28 @@ impl IcecastServer {
             );
         }
 
-        let (tx, rx) = mpsc::unbounded_channel();
-        let buffer = endpoint.buffer.clone();
-        let listeners = endpoint.listeners.clone();
-        let timeline_rx = self.timeline_rx.clone();
-        let cover_url = self.cover_url();
-        let do_icy_metadata_clone = do_icy_metadata;
+        let (tx, rx) = mpsc::unbounded_channel::<Result<Bytes, warp::Error>>();
+        let icy = do_icy_metadata.then(|| IcyWriter::new(METADATA_INTERVAL, self.cover_url()));
 
-        const METADATA_INTERVAL: usize = 16000;
+        let mut session = ListenerSession::new(
+            endpoint.buffer.clone(),
+            &endpoint.listeners,
+            self.timeline_rx.clone(),
+            icy,
+            LISTENER_IDLE_TIMEOUT,
+        )
+        .map_err(|e| {
+            log::error!("Failed to start listener session: {}", e);
+            warp::reject::reject()
+        })?;
+
         tokio::spawn(async move {
-            let _guard: ListenerGuard = listeners.acquire();
-            let mut cursor = match buffer.write() {
-                Ok(guard) => guard.new_cursor_with_burst(50),
-                Err(e) => {
-                    log::error!("Failed to initialize listener cursor: {}", e);
-                    return;
-                }
-            };
-            let mut last_data_time = Instant::now();
-            let timeout_duration = Duration::from_secs(30);
-
-            // byte counters start at 0 from first audio byte; no initial metadata block
-            // (VLC, GStreamer icydemux count from HTTP body start — a leading block
-            //  would be treated as audio, permanently misaligning all metadata boundaries)
-            let mut bytes_since_meta: usize = 0;
-            let mut last_meta_str = String::new();
-
-            loop {
-                let chunk = match buffer.read() {
-                    Ok(guard) => guard.read_from_cursor(&mut cursor),
-                    Err(e) => {
-                        log::error!("Failed to lock fanout buffer for read: {}", e);
-                        break;
+            while let Some(blocks) = session.next_blocks().await {
+                for block in blocks {
+                    if tx.send(Ok(block)).is_err() {
+                        log::info!("Client disconnected");
+                        return;
                     }
-                };
-
-                if let Some(chunk) = chunk {
-                    if do_icy_metadata_clone {
-                        let current_meta = timeline_rx.borrow().current_metadata.to_icy_metadata();
-                        for block in process_audio_with_icy(
-                            chunk,
-                            METADATA_INTERVAL,
-                            &mut bytes_since_meta,
-                            &mut last_meta_str,
-                            &current_meta,
-                            cover_url.as_deref(),
-                        ) {
-                            if tx.send(Ok(block)).is_err() {
-                                log::info!("Client disconnected");
-                                return;
-                            }
-                        }
-                    } else {
-                        if tx.send(Ok::<_, warp::Error>(chunk)).is_err() {
-                            log::info!("Client disconnected");
-                            break;
-                        }
-                    }
-                    last_data_time = Instant::now();
-                } else {
-                    if last_data_time.elapsed() > timeout_duration {
-                        log::warn!("No data available for too long, disconnecting client");
-                        break;
-                    }
-                    tokio::time::sleep(Duration::from_millis(50)).await;
                 }
             }
         });

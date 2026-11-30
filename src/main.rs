@@ -10,6 +10,7 @@ mod hearthis_client;
 mod icy;
 mod library_db;
 mod library_scanner;
+mod listener_session;
 mod listeners;
 mod m3u_parser;
 mod playback_director;

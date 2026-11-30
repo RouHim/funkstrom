@@ -117,6 +117,8 @@ cargo fmt
 | `src/audio_reader.rs`      | Playlist builder + schedule command service                                                                                         |
 | `src/playback_director.rs` | Timeline engine — track advancement, snapshot broadcasting                                                                          |
 | `src/fanout_buffer.rs`     | Ring buffer — chunk storage, per-listener cursors, eviction                                                                         |
+| `src/listeners.rs`         | Per-stream listenership — count, first-listener wake-up, RAII guard                                                                 |
+| `src/listener_session.rs`  | One listener's connection — ring cursor, idle timeout, optional ICY framing                                                        |
 | `src/server_icecast.rs`    | Warp HTTP server — Icecast routes, listener tracking, info page                                                                     |
 | `src/server_swagger.rs`    | Swagger UI + OpenAPI spec routes                                                                                                    |
 | `src/schedule_engine.rs`   | Cron-based scheduling — program validation, next-event calculation                                                                  |
