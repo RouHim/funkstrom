@@ -1,3 +1,9 @@
+## [1.7.4](https://github.com/RouHim/funkstrom/compare/1.7.3...1.7.4) (2026-11-30)
+
+### Bug Fixes
+
+* **stream:** replay the Ogg header to late listeners ([50a9060](https://github.com/RouHim/funkstrom/commit/50a9060b4376d5fde2c541041882516acf227be2))
+
 ## [1.7.3](https://github.com/RouHim/funkstrom/compare/1.7.2...1.7.3) (2026-11-30)
 
 ### Bug Fixes
