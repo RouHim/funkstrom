@@ -21,7 +21,7 @@ echo
 # Check if server is running
 if ! curl -s --max-time 2 "${BASE_URL}/status" > /dev/null 2>&1; then
     echo "✗ ERROR: Server is not running at $BASE_URL"
-    echo "Please start the server first: cargo run -- --config config.toml"
+    echo "Please start the server first: cargo run -- --config e2e/ci-config.toml"
     exit 1
 fi
 
@@ -35,11 +35,13 @@ else
     ((FAIL++))
 fi
 
-# Test 2: Status shows server is online
-echo "Test 2: Server status is online"
+# Test 2: Status reports a healthy stream
+# `idle` is expected when nobody is listening: the encoder pauses to save CPU and
+# resumes on connect. Only `offline` means the stream is not servable.
+echo "Test 2: Server status is healthy (online or idle)"
 STATUS=$(curl -s "${BASE_URL}/status" | jq -r '.streams[0].status')
-if [ "$STATUS" = "online" ]; then
-    echo "  ✓ PASS"
+if [ "$STATUS" = "online" ] || [ "$STATUS" = "idle" ]; then
+    echo "  ✓ PASS (status: $STATUS)"
     ((PASS++))
 else
     echo "  ✗ FAIL (got: $STATUS)"
@@ -191,21 +193,21 @@ else
     ((FAIL++))
 fi
 
-# Test 14: All configured streams show status online
-echo "Test 14: All configured streams show status online"
-ALL_ONLINE=true
+# Test 14: No configured stream is offline (`idle` is healthy, see Test 2)
+echo "Test 14: No configured stream is offline"
+ALL_HEALTHY=true
 STREAM_STATUSES=$(curl -s "${BASE_URL}/status" | jq -r '.streams[] | "\(.name)=\(.status)"')
 for ENTRY in $STREAM_STATUSES; do
     S_NAME="${ENTRY%%=*}"
     S_STATUS="${ENTRY##*=}"
-    if [ "$S_STATUS" != "online" ]; then
+    if [ "$S_STATUS" = "offline" ]; then
         echo "  ✗ FAIL (stream $S_NAME has status: $S_STATUS)"
-        ALL_ONLINE=false
+        ALL_HEALTHY=false
         break
     fi
 done
-if [ "$ALL_ONLINE" = true ]; then
-    echo "  ✓ PASS (all streams online)"
+if [ "$ALL_HEALTHY" = true ]; then
+    echo "  ✓ PASS (no stream offline)"
     ((PASS++))
 else
     ((FAIL++))

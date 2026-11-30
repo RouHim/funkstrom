@@ -300,6 +300,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "hits the live hearthis.at API; run with --ignored"]
     fn given_api_available_when_fetching_from_feed_then_returns_track() {
         let client = HearthisClient::new().unwrap();
 
@@ -313,12 +314,13 @@ mod tests {
                 println!("Fetched track: {} by {}", track.title, track.user.username);
             }
             Err(e) => {
-                eprintln!("Note: This test requires internet connection. Error: {}", e);
+                panic!("call to the hearthis.at API failed: {e}");
             }
         }
     }
 
     #[test]
+    #[ignore = "hits the live hearthis.at API; run with --ignored"]
     fn given_techno_genre_when_fetching_then_returns_techno_track() {
         let client = HearthisClient::new().unwrap();
 
@@ -334,12 +336,13 @@ mod tests {
                 );
             }
             Err(e) => {
-                eprintln!("Note: This test requires internet connection. Error: {}", e);
+                panic!("call to the hearthis.at API failed: {e}");
             }
         }
     }
 
     #[test]
+    #[ignore = "hits the live hearthis.at API; run with --ignored"]
     fn given_multiple_genres_when_getting_random_liveset_then_returns_matching_track() {
         let client = HearthisClient::new().unwrap();
         let genres = vec!["techno".to_string(), "house".to_string()];
@@ -356,12 +359,13 @@ mod tests {
                 );
             }
             Err(e) => {
-                eprintln!("Note: This test requires internet connection. Error: {}", e);
+                panic!("call to the hearthis.at API failed: {e}");
             }
         }
     }
 
     #[test]
+    #[ignore = "hits the live hearthis.at API; run with --ignored"]
     fn given_empty_genres_when_getting_random_liveset_then_returns_from_feed() {
         let client = HearthisClient::new().unwrap();
         let genres: Vec<String> = vec![];
@@ -378,7 +382,7 @@ mod tests {
                 );
             }
             Err(e) => {
-                eprintln!("Note: This test requires internet connection. Error: {}", e);
+                panic!("call to the hearthis.at API failed: {e}");
             }
         }
     }

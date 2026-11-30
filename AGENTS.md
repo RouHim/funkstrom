@@ -7,7 +7,7 @@ Funkstrom is an Icecast-compatible internet radio server written in Rust. It sca
 ## Architecture & Data Flow
 
 ```
-CLI (clap) → Config (TOML) → Library Scanner → SQLite DB (rusqlite + r2d2)
+CLI (manual arg parser) → Config (TOML) → Library Scanner → SQLite DB (rusqlite + r2d2)
                                     ↓
                             AudioReader (DB → playlist)
                                     ↓
@@ -40,8 +40,8 @@ CLI (clap) → Config (TOML) → Library Scanner → SQLite DB (rusqlite + r2d2)
 ```bash
 # Build
 cargo build
-cargo build --release          # standard release (debug symbols)
-cargo build --profile production  # optimized: LTO, codegen-units=1, stripped
+cargo build --release          # standard release
+cargo build --profile production  # optimized: inherits release + LTO, codegen-units=1, stripped
 
 # Run (application blocks until killed)
 cargo run -- --config config.toml
@@ -49,7 +49,7 @@ cargo run -- --config config.toml
 # Test
 cargo test                      # all unit tests
 cargo test <test_name>          # specific test
-./e2e/test.sh                   # 16 E2E tests (requires running server on port 3002)
+./e2e/test.sh                   # 24 E2E tests (requires running server on port 3002)
 ./e2e/test_sync.sh              # 4 multi-listener sync tests (self-manages server)
 
 # Lint & Format
@@ -96,7 +96,7 @@ cargo fmt
 ### Configuration
 
 - TOML format, deserialized via `serde` into typed structs in `config.rs`.
-- `Config::validate()` called at startup; panics on invalid config (fail-fast).
+- `Config::from_file()` loads and validates at startup; invalid config returns `Err` (fail-fast, no panic).
 - Stream names: alphanumeric plus underscore/hyphen only.
 
 ### Testing Patterns
@@ -113,7 +113,7 @@ cargo fmt
 | `src/main.rs`              | Entry point — module declarations, `StreamPipeline` struct, full startup sequence                                                   |
 | `src/config.rs`            | TOML config model — `Config`, `ServerConfig`, `LibraryConfig`, `StationConfig`, `StreamConfig`, `ScheduleConfig`, `ScheduleProgram` |
 | `src/cli.rs`               | CLI parser — single `-c/--config` option, default `./config.toml`                                                                   |
-| `src/audio_processor.rs`   | FFmpeg subprocess wrapper — format mapping, transcoding, idle detection                                                             |
+| `src/audio_processor.rs`   | Audio pipeline orchestration — timeline-to-encoder loop, idle pause/resume, backoff                                              |
 | `src/audio_reader.rs`      | Playlist builder + schedule command service                                                                                         |
 | `src/playback_director.rs` | Timeline engine — track advancement, snapshot broadcasting                                                                          |
 | `src/fanout_buffer.rs`     | Ring buffer — chunk storage, per-listener cursors, eviction                                                                         |
@@ -127,22 +127,25 @@ cargo fmt
 | `src/hearthis_client.rs`   | Hearthis.at API client — feed/genre endpoints, random track selection                                                               |
 | `src/m3u_parser.rs`        | M3U playlist parser — relative/absolute paths, validation                                                                           |
 | `src/audio_metadata.rs`    | Track metadata extraction — audiotags + ICY/JSON formatting                                                                         |
+| `src/format.rs`             | Stream format value — codec/muxer/MIME mapping, single-parse deserialization                                                       |
+| `src/ffmpeg_process.rs`     | FFmpeg subprocess wrapper — executable path resolution, chunked stdout reading, restart backoff                                                  |
+| `src/icy.rs`                | ICY metadata framing, cover-art extraction, info-page template rendering                                                             |
 | `config.toml.example`      | Annotated example with all options documented                                                                                       |
 | `Cargo.toml`               | Dependencies, `[profile.production]` for optimized builds                                                                           |
 | `Containerfile`            | Multi-stage Docker build (FFmpeg static + Rust musl-cross → scratch)                                                                |
 
 ## Runtime & Tooling Preferences
 
-- **Rust edition**: 2021
+- **Rust edition**: 2021; **MSRV**: declared as `rust-version` in `Cargo.toml` (currently 1.89, set by `rusqlite` 0.42)
 - **Async runtime**: tokio (full features)
-- **HTTP framework**: warp 0.3
-- **Database**: SQLite via rusqlite 0.37 (bundled) with r2d2 connection pool (max_size=5)
-- **Templating**: minijinja 2.12 (info page HTML)
-- **External dependency**: FFmpeg binary required at runtime (path configurable via `ffmpeg_path` in config or `FFMPEG_PATH` env var)
-- **Allocator**: mimalloc
-- **Containerization**: Multi-stage Docker build targeting `scratch` with static musl binary
+- **HTTP framework**: warp 0.4
+- **Database**: SQLite via rusqlite 0.42 (bundled) with r2d2 connection pool (max_size=5)
+- **Templating**: none - the info page is rendered by `str::replace` in `src/icy.rs`
+- **External dependencies**: `ffmpeg` **and** `ffprobe` required at runtime; track durations are read with `ffprobe`. The two resolve independently: ffmpeg from `ffmpeg_path` in config, then `FFMPEG_PATH`, then `/ffmpeg`, then `PATH`; ffprobe from `FFPROBE_PATH`, then `/ffprobe`, then `PATH` (it never follows `ffmpeg_path`)
+- **Allocator**: mimalloc, gated to musl targets only
+- **Containerization**: Multi-stage Docker build targeting `scratch` with static musl binary (`--profile production`)
   CI
-- `e2e/ci-config.toml` provides deterministic test configuration (shuffle off, repeat on, fixed port 3002).
+- `e2e/ci-config.toml` provides deterministic test configuration (shuffle off, fixed port 3002).
 
 ### Technical Requirements
 
@@ -155,7 +158,7 @@ cargo fmt
 - Handle user interactions gracefully
 - Implement proper error handling and validation
 - Use appropriate Rust idioms and patterns
-- Logging: prefer `tracing`/`tracing_subscriber` with contextual spans instead of `println!`.
+- Logging: use the `log` crate (`info!`/`warn!`/`error!`/`debug!`) with `env_logger`; never `println!` outside the hand-rolled `--help` output.
 - Error handling: avoid `unwrap`/`expect` in non-test code; surface actionable errors to the UI.
 - Structure code into small, focused rust files without using rust modules
 - Each file should encapsulate a single responsibility or closely related functionalities.
@@ -182,7 +185,7 @@ cargo fmt
 ### E2E Tests
 
 - Bash scripts in `e2e/`.
-- `test.sh` (16 tests): requires a pre-started server on port 3002 with `ci-config.toml`. Covers status endpoint, streaming, ICY headers, listener counting, multi-format streams.
+- `test.sh` (24 tests): requires a pre-started server on port 3002 with `ci-config.toml`. Covers status endpoint, streaming, ICY headers and framing, per-stream listener counting, high-bitrate stream, and cover art.
 - `test_sync.sh` (4 tests): self-manages server lifecycle. Covers same-stream sync delivery, idle timeline advancement, metadata persistence across idle periods.
 - Both use curl for HTTP requests and jq for JSON assertions.
 

@@ -22,6 +22,38 @@ pub struct LibraryScanner {
     db: LibraryDatabase,
 }
 
+/// Resolve the `ffprobe` binary: explicit override, then the container location, then `PATH`.
+///
+/// `ffprobe` is a separate binary from `ffmpeg` and is deliberately not derived
+/// from `ffmpeg_path`, so containers and native installs resolve independently.
+fn resolve_ffprobe_path() -> String {
+    if let Ok(configured) = std::env::var("FFPROBE_PATH") {
+        let configured = configured.trim().to_string();
+        if !configured.is_empty() {
+            return configured;
+        }
+    }
+
+    let container_ffprobe = "/ffprobe";
+    if Path::new(container_ffprobe).exists() {
+        return container_ffprobe.to_string();
+    }
+
+    "ffprobe".to_string()
+}
+
+/// Convert `ffprobe -show_entries format=duration` output into whole seconds.
+///
+/// Returns `None` for anything ffprobe could not measure, so callers can apply
+/// the single documented playback fallback instead of persisting a fake duration.
+fn parse_ffprobe_duration(stdout: &str) -> Option<i64> {
+    let duration_f64 = stdout.trim().parse::<f64>().ok()?;
+    if !duration_f64.is_finite() || duration_f64 <= 0.0 {
+        return None;
+    }
+    Some((duration_f64 + 0.5) as i64)
+}
+
 impl LibraryScanner {
     pub fn new(music_directory: PathBuf, db: LibraryDatabase) -> Self {
         Self {
@@ -356,7 +388,7 @@ impl LibraryScanner {
     fn extract_duration_seconds(&self, path: &Path) -> Option<i64> {
         let path_str = path.to_string_lossy().to_string();
 
-        match Command::new("ffprobe")
+        match Command::new(resolve_ffprobe_path())
             .arg("-v")
             .arg("error")
             .arg("-show_entries")
@@ -369,36 +401,23 @@ impl LibraryScanner {
             Ok(output) => {
                 if output.status.success() {
                     let stdout = String::from_utf8(output.stdout).ok()?;
-                    let duration_str = stdout.trim();
-
-                    match duration_str.parse::<f64>() {
-                        Ok(duration_f64) => {
-                            let duration_i64 = (duration_f64 + 0.5) as i64;
-                            debug!(
-                                "Extracted duration {} seconds from {:?}",
-                                duration_i64, path
-                            );
-                            Some(duration_i64)
-                        }
-                        Err(e) => {
-                            debug!(
-                                "Failed to parse duration '{}' from ffprobe: {}",
-                                duration_str, e
-                            );
-                            Some(180)
-                        }
-                    }
+                    let duration = parse_ffprobe_duration(&stdout);
+                    debug!("Extracted duration {:?} seconds from {:?}", duration, path);
+                    duration
                 } else {
-                    debug!(
-                        "ffprobe failed with status: {} for {:?}",
+                    warn!(
+                        "ffprobe failed with status: {} for {:?} - duration unknown",
                         output.status, path
                     );
-                    Some(180)
+                    None
                 }
             }
             Err(e) => {
-                debug!("Failed to spawn ffprobe process: {} for {:?}", e, path);
-                Some(180)
+                warn!(
+                    "Failed to spawn ffprobe process: {} for {:?} - duration unknown, is ffprobe installed?",
+                    e, path
+                );
+                None
             }
         }
     }
@@ -616,34 +635,23 @@ mod tests {
     }
 
     #[test]
-    fn test_extract_duration_seconds_from_local_file() {
-        let temp_dir = TempDir::new().unwrap();
-        // Create a test MP3 file with some binary content
-        let test_file = temp_dir.path().join("test.mp3");
-        let mut file = File::create(&test_file).unwrap();
-        // Write minimal MP3 header to make ffprobe recognize it
-        file.write_all(&[
-            0xFF, 0xFB, 0x90, 0x00, // MP3 sync word and header
-        ])
-        .unwrap();
-        drop(file);
-
-        let scanner = LibraryScanner::new(
-            temp_dir.path().to_path_buf(),
-            LibraryDatabase::new(":memory:").unwrap(),
-        );
-        let duration = scanner.extract_duration_seconds(&test_file);
-
-        // Duration should be Some value, either from ffprobe or fallback (180)
-        assert!(duration.is_some());
-        // If ffprobe works, duration should be > 0; if fallback, should be 180
-        if let Some(d) = duration {
-            assert!(d > 0);
-        }
+    fn given_ffprobe_stdout_when_parsing_duration_then_rounds_to_nearest_second() {
+        assert_eq!(parse_ffprobe_duration("12.4\n"), Some(12));
+        assert_eq!(parse_ffprobe_duration("12.6\n"), Some(13));
+        assert_eq!(parse_ffprobe_duration("  180.0  "), Some(180));
     }
 
     #[test]
-    fn test_extract_duration_fallback_on_invalid_file() {
+    fn given_unusable_ffprobe_stdout_when_parsing_duration_then_reports_unknown() {
+        assert_eq!(parse_ffprobe_duration(""), None);
+        assert_eq!(parse_ffprobe_duration("N/A"), None);
+        assert_eq!(parse_ffprobe_duration("0"), None);
+        assert_eq!(parse_ffprobe_duration("-5"), None);
+        assert_eq!(parse_ffprobe_duration("inf"), None);
+    }
+
+    #[test]
+    fn given_unreadable_audio_file_when_extracting_duration_then_reports_unknown() {
         let temp_dir = TempDir::new().unwrap();
         // Create a file with no audio content (invalid)
         let test_file = temp_dir.path().join("invalid.mp3");
@@ -657,7 +665,8 @@ mod tests {
         );
         let duration = scanner.extract_duration_seconds(&test_file);
 
-        // Should fallback to 180 seconds
-        assert_eq!(duration, Some(180));
+        // An unmeasurable file must stay unknown so the single playback fallback
+        // in AudioReader handles it and logs, rather than persisting a fake 180s.
+        assert_eq!(duration, None);
     }
 }

@@ -143,8 +143,8 @@ start_server
 LEGACY_PASS=$(grep "Passed:" "$WORK_DIR/test-legacy.log" | awk '{print $2}')
 LEGACY_FAIL=$(grep "Failed:" "$WORK_DIR/test-legacy.log" | awk '{print $2}')
 
-# Accept 11/12 or 12/12 as passing (Test 2 fails with "idle" status, which is expected)
-if [ "$LEGACY_PASS" -ge 11 ] && [ "$LEGACY_FAIL" -le 1 ]; then
+# Every test in the basic suite must pass; the old 11/12 waiver hid real regressions.
+if [ "$LEGACY_FAIL" -eq 0 ]; then
     echo "  ✓ PASS (existing tests: $LEGACY_PASS passed, $LEGACY_FAIL failed - baseline maintained)"
     ((PASS++))
 else

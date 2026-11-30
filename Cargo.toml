@@ -2,6 +2,7 @@
 name = "funkstrom"
 version = "0.1.0"
 edition = "2021"
+rust-version = "1.89"
 description = "Icecast-compatible internet radio server"
 authors = ["Rouven Himmelstein"]
 license = "MIT"
@@ -9,7 +10,7 @@ keywords = ["radio", "icecast", "streaming", "audio"]
 categories = ["multimedia::audio", "network-programming"]
 
 [target.'cfg(target_env = "musl")'.dependencies]
-mimalloc = "0.1.48"
+mimalloc = "0.1.52"
 
 [dependencies]
 warp = { version = "0.4", features = ["server"] }
@@ -24,9 +25,9 @@ audiotags = "0.5"
 serde_json = "1.0"
 cron = "0.17.0"
 chrono = "0.4"
-rusqlite = { version = "0.40", features = ["bundled"] }
+rusqlite = { version = "0.42", features = ["bundled"] }
 r2d2 = "0.8"
-r2d2_sqlite = "0.35"
+r2d2_sqlite = "0.37"
 ureq = { version = "3", features = ["json"] }
 fastrand = "2"
 futures-core = "0.3"

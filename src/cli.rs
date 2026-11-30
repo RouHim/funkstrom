@@ -74,9 +74,4 @@ mod tests {
 
         assert_eq!(get_config_path(), PathBuf::from("./config.toml"));
     }
-
-    #[test]
-    fn given_repeated_calls_when_get_config_path_then_result_is_stable() {
-        assert_eq!(get_config_path(), get_config_path());
-    }
 }

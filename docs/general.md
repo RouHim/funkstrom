@@ -80,10 +80,11 @@ Programs let you schedule specific content to play at certain times, creating a 
 
    Example: Stream techno sets every Friday night at 10 PM for 4 hours.
 
-Programs use cron-style scheduling, which sounds technical but is actually simple:
-- `0 7 * * 1-5` = 7:00 AM, Monday through Friday
-- `0 22 * * 5,6` = 10:00 PM, Friday and Saturday
-- `0 14 * * 0` = 2:00 PM, Sunday
+Programs use cron-style scheduling, which sounds technical but is actually simple. The fields are
+`second minute hour day month weekday`, and weekdays are written as names:
+- `0 0 7 * * MON-FRI` = 7:00 AM, Monday through Friday
+- `0 0 22 * * FRI,SAT` = 10:00 PM, Friday and Saturday
+- `0 0 14 * * SUN` = 2:00 PM, Sunday
 
 When a program isn't running, your regular music library plays instead.
 
@@ -94,7 +95,8 @@ Unlike services like Spotify where everyone can pause and play independently, Fu
 - **Everyone hears the same thing**: All listeners connected to a stream hear the same track at the same point in time
 - **No pause/rewind**: You can't pause or go back - it's a continuous live stream
 - **Join anytime**: When you connect, you hear whatever is currently playing
-- **Always broadcasting**: The music plays continuously whether anyone is listening or not
+- **Always broadcasting**: The broadcast timeline keeps running whether anyone is listening or not; to save CPU the
+  encoder pauses once nobody has listened for a minute (`/status` reports `idle`) and resumes on the next listener
 
 This creates a shared listening experience, just like tuning into a real radio station.
 

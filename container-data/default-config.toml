@@ -3,13 +3,15 @@
 
 [server]
 port = 8284
-bind_address = "0.0.0.0"
+# The server always binds 0.0.0.0; there is no bind_address option.
+# Set public_url to the address listeners use, so cover art and stream links
+# resolve without going through the generated stream URLs.
+public_url = "http://localhost:8284"
 ffmpeg_path = "/ffmpeg"
 
 [library]
 music_directory = "/music"
 shuffle = true
-repeat = true
 
 [stream.stream]
 bitrate = 128

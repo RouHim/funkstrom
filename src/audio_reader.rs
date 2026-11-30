@@ -28,7 +28,6 @@ pub struct AudioReader {
 
 impl AudioReader {
     pub fn new(
-        _music_directory: PathBuf,
         shuffle: bool,
         db: LibraryDatabase,
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
@@ -318,7 +317,7 @@ mod tests {
             ("/music/d.mp3", Some(240)),
         ]);
 
-        let reader1 = AudioReader::new(PathBuf::from("/music"), true, db.clone()).unwrap();
+        let reader1 = AudioReader::new(true, db.clone()).unwrap();
 
         let playlist1 = reader1.build_playlist();
         let playlist2 = reader1.build_playlist();
@@ -339,7 +338,7 @@ mod tests {
             ("/music/c.mp3", Some(300)),
         ]);
 
-        let reader = AudioReader::new(PathBuf::from("/music"), false, db).unwrap();
+        let reader = AudioReader::new(false, db).unwrap();
         let playlist = reader.build_playlist();
 
         assert_eq!(playlist.len(), 3);
@@ -358,7 +357,7 @@ mod tests {
             ("/music/e.mp3", Some(260)),
         ]);
 
-        let reader = AudioReader::new(PathBuf::from("/music"), true, db.clone()).unwrap();
+        let reader = AudioReader::new(true, db.clone()).unwrap();
         let playlist = reader.build_playlist();
         let db_tracks = db.get_all_tracks().unwrap();
         let db_paths: Vec<String> = db_tracks.iter().map(|t| t.file_path.clone()).collect();
@@ -380,7 +379,7 @@ mod tests {
             ("/music/c.mp3", Some(220)),
         ]);
 
-        let reader = AudioReader::new(PathBuf::from("/music"), false, db.clone()).unwrap();
+        let reader = AudioReader::new(false, db.clone()).unwrap();
         let playlist = reader.build_playlist();
 
         let db_tracks = db.get_all_tracks().unwrap();
