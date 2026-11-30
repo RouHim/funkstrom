@@ -3,9 +3,10 @@ use crate::playback_director::TimelineSnapshot;
 use crate::server_swagger;
 
 use crate::format::Format;
+use crate::listeners::{ListenerGuard, Listeners};
 use futures_core::Stream;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
@@ -20,31 +21,6 @@ pub(crate) use crate::icy::{
 
 // JSON response structures for serialization
 const VERSION: &str = include_str!(concat!(env!("OUT_DIR"), "/version.txt"));
-
-// RAII guard for listener tracking
-struct ListenerGuard {
-    listeners: Arc<AtomicUsize>,
-    _notify: Arc<tokio::sync::Notify>,
-}
-
-impl ListenerGuard {
-    fn new(listeners: Arc<AtomicUsize>, notify: Arc<tokio::sync::Notify>) -> Self {
-        let was_zero = listeners.fetch_add(1, Ordering::SeqCst) == 0;
-        if was_zero {
-            notify.notify_one();
-        }
-        Self {
-            listeners,
-            _notify: notify,
-        }
-    }
-}
-
-impl Drop for ListenerGuard {
-    fn drop(&mut self) {
-        self.listeners.fetch_sub(1, Ordering::SeqCst);
-    }
-}
 
 /// Station identity: the same for every stream and every page.
 #[derive(Clone)]
@@ -72,8 +48,7 @@ pub struct StreamEndpoint {
     buffer: SharedFanoutBuffer,
     bitrate: u32,
     format: Format,
-    listeners: Arc<AtomicUsize>,
-    notify: Arc<tokio::sync::Notify>,
+    listeners: Listeners,
     is_paused: Arc<AtomicBool>,
 }
 
@@ -83,8 +58,7 @@ impl StreamEndpoint {
         buffer: SharedFanoutBuffer,
         bitrate: u32,
         format: Format,
-        listeners: Arc<AtomicUsize>,
-        notify: Arc<tokio::sync::Notify>,
+        listeners: Listeners,
         is_paused: Arc<AtomicBool>,
     ) -> Self {
         Self {
@@ -93,7 +67,6 @@ impl StreamEndpoint {
             bitrate,
             format,
             listeners,
-            notify,
             is_paused,
         }
     }
@@ -328,14 +301,13 @@ impl IcecastServer {
         let (tx, rx) = mpsc::unbounded_channel();
         let buffer = endpoint.buffer.clone();
         let listeners = endpoint.listeners.clone();
-        let notify = endpoint.notify.clone();
         let timeline_rx = self.timeline_rx.clone();
         let cover_url = self.cover_url();
         let do_icy_metadata_clone = do_icy_metadata;
 
         const METADATA_INTERVAL: usize = 16000;
         tokio::spawn(async move {
-            let _guard = ListenerGuard::new(listeners, notify);
+            let _guard: ListenerGuard = listeners.acquire();
             let mut cursor = match buffer.write() {
                 Ok(guard) => guard.new_cursor_with_burst(50),
                 Err(e) => {
@@ -441,7 +413,7 @@ impl IcecastServer {
                     }
                 };
                 let is_paused = stream.is_paused.load(Ordering::SeqCst);
-                let listeners = stream.listeners.load(Ordering::SeqCst);
+                let listeners = stream.listeners.count();
 
                 let status = if is_running && is_paused {
                     "idle".to_string()
@@ -564,7 +536,7 @@ impl IcecastServer {
                 url: format!("{}/{}", base_url, stream.name),
                 mime: stream.format.mime().to_string(),
                 format: stream.format.to_string(),
-                listeners: stream.listeners.load(Ordering::SeqCst),
+                listeners: stream.listeners.count(),
                 is_active: index == 0,
             })
             .collect();
@@ -626,44 +598,30 @@ impl IcecastServer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fanout_buffer::FanoutBuffer;
 
     #[test]
-    fn given_new_guard_when_created_then_increments_counter() {
-        let listeners = Arc::new(AtomicUsize::new(0));
-        let notify = Arc::new(tokio::sync::Notify::new());
+    fn given_endpoints_when_reporting_status_then_each_reports_its_own_listeners() {
+        let quiet = StreamEndpoint::new(
+            "quiet".to_string(),
+            FanoutBuffer::new(10, 1024).shared(),
+            128,
+            Format::Mp3,
+            Listeners::new(),
+            Arc::new(AtomicBool::new(false)),
+        );
+        let busy = StreamEndpoint::new(
+            "busy".to_string(),
+            FanoutBuffer::new(10, 1024).shared(),
+            320,
+            Format::Mp3,
+            Listeners::new(),
+            Arc::new(AtomicBool::new(false)),
+        );
+        let _listener = busy.listeners.acquire();
 
-        assert_eq!(listeners.load(Ordering::SeqCst), 0);
-        let _guard = ListenerGuard::new(listeners.clone(), notify);
-        assert_eq!(listeners.load(Ordering::SeqCst), 1);
-    }
-
-    #[test]
-    fn given_guard_when_dropped_then_decrements_counter() {
-        let listeners = Arc::new(AtomicUsize::new(1));
-        let notify = Arc::new(tokio::sync::Notify::new());
-
-        let guard = ListenerGuard::new(listeners.clone(), notify);
-        assert_eq!(listeners.load(Ordering::SeqCst), 2);
-        drop(guard);
-        assert_eq!(listeners.load(Ordering::SeqCst), 1);
-    }
-
-    #[test]
-    fn given_multiple_guards_when_one_dropped_then_counter_reflects_remaining() {
-        let listeners = Arc::new(AtomicUsize::new(0));
-        let notify = Arc::new(tokio::sync::Notify::new());
-
-        let guard1 = ListenerGuard::new(listeners.clone(), notify.clone());
-        let guard2 = ListenerGuard::new(listeners.clone(), notify.clone());
-        let guard3 = ListenerGuard::new(listeners.clone(), notify.clone());
-
-        assert_eq!(listeners.load(Ordering::SeqCst), 3);
-        drop(guard1);
-        assert_eq!(listeners.load(Ordering::SeqCst), 2);
-        drop(guard2);
-        assert_eq!(listeners.load(Ordering::SeqCst), 1);
-        drop(guard3);
-        assert_eq!(listeners.load(Ordering::SeqCst), 0);
+        assert_eq!(quiet.listeners.count(), 0);
+        assert_eq!(busy.listeners.count(), 1);
     }
 
     #[test]

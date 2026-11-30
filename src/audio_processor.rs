@@ -6,16 +6,17 @@ use log::{debug, error, info, warn};
 use std::io::ErrorKind;
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
-use tokio::sync::{watch, Notify};
+use tokio::sync::watch;
 
 use crate::audio_metadata::TrackMetadata;
 use crate::ffmpeg_process::{
     calculate_backoff_ms, is_url_input, resolve_ffmpeg_path, AudioProcess,
 };
 use crate::format::Format;
+use crate::listeners::Listeners;
 use crate::playback_director::TimelineSnapshot;
 
 // Constants for audio processing configuration
@@ -169,8 +170,7 @@ impl FFmpegProcessor {
         mut timeline_rx: watch::Receiver<TimelineSnapshot>,
         chunk_tx: Sender<Bytes>,
         is_paused: Arc<AtomicBool>,
-        listener_count: Arc<AtomicUsize>,
-        listener_notify: Arc<Notify>,
+        listeners: Listeners,
     ) {
         tokio::spawn(async move {
             let mut current_process: Option<AudioProcess> = None;
@@ -201,7 +201,7 @@ impl FFmpegProcessor {
 
             loop {
                 // Idle detection: pause FFmpeg when no listeners
-                if listener_count.load(Ordering::SeqCst) == 0 {
+                if listeners.count() == 0 {
                     if idle_since.is_none() {
                         idle_since = Some(Instant::now());
                         info!("No listeners, entering grace period");
@@ -221,7 +221,7 @@ impl FFmpegProcessor {
 
                         loop {
                             tokio::select! {
-                                _ = listener_notify.notified() => {
+                                _ = listeners.wait_for_first_listener() => {
                                     info!("Listener connected, resuming FFmpeg processing");
                                     break;
                                 }
@@ -527,16 +527,9 @@ exit 0
             watch::channel(snapshot_with("https://example.com/ungated-stream", 0));
         let (chunk_tx, chunk_rx) = unbounded::<Bytes>();
         let is_paused = Arc::new(AtomicBool::new(false));
-        let listener_count = Arc::new(AtomicUsize::new(0));
-        let listener_notify = Arc::new(Notify::new());
+        let listeners = Listeners::new();
 
-        processor.start_timeline_streaming_service(
-            timeline_rx,
-            chunk_tx,
-            is_paused,
-            listener_count,
-            listener_notify,
-        );
+        processor.start_timeline_streaming_service(timeline_rx, chunk_tx, is_paused, listeners);
 
         let recv_result =
             tokio::task::spawn_blocking(move || chunk_rx.recv_timeout(Duration::from_millis(300)))
@@ -571,16 +564,9 @@ exit 1
             watch::channel(snapshot_with("https://example.com/failing-stream", 0));
         let (chunk_tx, chunk_rx) = unbounded::<Bytes>();
         let is_paused = Arc::new(AtomicBool::new(false));
-        let listener_count = Arc::new(AtomicUsize::new(0));
-        let listener_notify = Arc::new(Notify::new());
+        let listeners = Listeners::new();
 
-        processor.start_timeline_streaming_service(
-            timeline_rx,
-            chunk_tx,
-            is_paused,
-            listener_count,
-            listener_notify,
-        );
+        processor.start_timeline_streaming_service(timeline_rx, chunk_tx, is_paused, listeners);
 
         tokio::time::sleep(Duration::from_millis(100)).await;
 
@@ -613,15 +599,13 @@ exit 1
             watch::channel(snapshot_with("https://example.com/stream", 0));
         let (chunk_tx, _chunk_rx) = unbounded::<Bytes>();
         let is_paused = Arc::new(AtomicBool::new(false));
-        let listener_count = Arc::new(AtomicUsize::new(0));
-        let listener_notify = Arc::new(Notify::new());
+        let listeners = Listeners::new();
 
         processor.start_timeline_streaming_service(
             timeline_rx,
             chunk_tx,
             Arc::clone(&is_paused),
-            listener_count,
-            listener_notify,
+            listeners,
         );
 
         tokio::time::sleep(Duration::from_millis(80)).await;
@@ -723,7 +707,7 @@ exit 1
 
     #[tokio::test(flavor = "current_thread")]
     async fn given_listeners_present_when_processing_then_idle_detection_is_noop() {
-        // With listener_count > 0, idle detection should never engage.
+        // With a listener present, idle detection should never engage.
         let (_temp_dir, fake_ffmpeg_path) = create_fake_ffmpeg_script(
             r#"#!/bin/sh
 printf 'audio'
@@ -736,15 +720,14 @@ exit 0
             watch::channel(snapshot_with("https://example.com/active-stream", 0));
         let (chunk_tx, chunk_rx) = unbounded::<Bytes>();
         let is_paused = Arc::new(AtomicBool::new(false));
-        let listener_count = Arc::new(AtomicUsize::new(1)); // Listeners present
-        let listener_notify = Arc::new(Notify::new());
+        let listeners = Listeners::new();
+        let _listener = listeners.acquire(); // Listeners present
 
         processor.start_timeline_streaming_service(
             timeline_rx,
             chunk_tx,
             Arc::clone(&is_paused),
-            listener_count,
-            listener_notify,
+            listeners,
         );
 
         // Use try_recv loop instead of spawn_blocking so the current_thread runtime
@@ -774,7 +757,7 @@ exit 0
 
     #[tokio::test(flavor = "current_thread")]
     async fn given_no_listeners_when_grace_period_not_expired_then_is_paused_stays_false() {
-        // With listener_count = 0 but grace period not expired, is_paused stays false.
+        // With no listeners but the grace period not expired, is_paused stays false.
         let (_temp_dir, fake_ffmpeg_path) = create_fake_ffmpeg_script(
             r#"#!/bin/sh
 printf 'audio'
@@ -787,15 +770,13 @@ exit 0
             watch::channel(snapshot_with("https://example.com/idle-grace-stream", 0));
         let (chunk_tx, _chunk_rx) = unbounded::<Bytes>();
         let is_paused = Arc::new(AtomicBool::new(false));
-        let listener_count = Arc::new(AtomicUsize::new(0)); // No listeners
-        let listener_notify = Arc::new(Notify::new());
+        let listeners = Listeners::new(); // No listeners
 
         processor.start_timeline_streaming_service(
             timeline_rx,
             chunk_tx,
             Arc::clone(&is_paused),
-            listener_count,
-            listener_notify,
+            listeners,
         );
 
         // Wait well under the 60s grace period

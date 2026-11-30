@@ -10,6 +10,7 @@ mod hearthis_client;
 mod icy;
 mod library_db;
 mod library_scanner;
+mod listeners;
 mod m3u_parser;
 mod playback_director;
 mod schedule_engine;
@@ -26,13 +27,14 @@ use fanout_buffer::{FanoutBuffer, SharedFanoutBuffer};
 use format::Format;
 use library_db::LibraryDatabase;
 use library_scanner::LibraryScanner;
+use listeners::Listeners;
 use playback_director::{PlaybackDirector, TimelineSnapshot};
 use schedule_engine::{PlaylistCommand, ScheduleEngine};
 use server_icecast::{IcecastServer, Station, StreamEndpoint};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicUsize};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
-use tokio::sync::{watch, Notify};
+use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
 // Avoid musl's default allocator due to lackluster performance
@@ -49,8 +51,7 @@ struct StreamPipeline {
     receiver: Receiver<Bytes>,
     bitrate: u32,
     format: Format,
-    listeners: Arc<AtomicUsize>,
-    notify: Arc<Notify>,
+    listeners: Listeners,
     is_paused: Arc<AtomicBool>,
 }
 
@@ -84,7 +85,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             pipeline.bitrate,
             pipeline.format,
             pipeline.listeners,
-            pipeline.notify,
             pipeline.is_paused,
         ));
     }
@@ -203,7 +203,6 @@ fn setup_audio_pipeline(
         return Err("No tracks found for initial playlist".into());
     }
 
-    let listener_count = Arc::new(AtomicUsize::new(0));
     let director = Arc::new(Mutex::new(PlaybackDirector::new(initial_playlist)));
 
     {
@@ -252,8 +251,7 @@ fn setup_audio_pipeline(
             stream_config.format,
         );
 
-        let listeners = listener_count.clone();
-        let notify = Arc::new(Notify::new());
+        let listeners = Listeners::new();
         let is_paused = Arc::new(AtomicBool::new(false));
         let buffer = FanoutBuffer::new(1000, 50 * 1024 * 1024).shared();
 
@@ -271,7 +269,6 @@ fn setup_audio_pipeline(
             audio_tx,
             is_paused.clone(),
             listeners.clone(),
-            notify.clone(),
         );
 
         stream_pipelines.push(StreamPipeline {
@@ -281,7 +278,6 @@ fn setup_audio_pipeline(
             bitrate: stream_config.bitrate,
             format: stream_config.format,
             listeners,
-            notify,
             is_paused,
         });
     }

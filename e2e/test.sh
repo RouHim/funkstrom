@@ -361,6 +361,28 @@ else
 fi
 rm -f "$COVER_FILE"
 
+# Test 24: Listener counts are per stream, not station-wide
+echo "Test 24: Listener counts are per stream"
+curl -s -N "${BASE_URL}/high" > /dev/null 2>&1 &
+HIGH_PID=$!
+sleep 1
+HIGH_LISTENERS=$(curl -s "${BASE_URL}/status" | jq -r '.streams[] | select(.name == "high") | .listeners')
+QUIET_LISTENERS=$(curl -s "${BASE_URL}/status" | jq -r '.streams[] | select(.name == "stream") | .listeners')
+# The page renders one count per band row plus a station total, which must be
+# the sum of the per-band counts rather than connections times bands.
+PAGE=$(curl -s "${BASE_URL}/")
+BAND_COUNTS=$(echo "$PAGE" | grep -o 'data-listeners>[0-9]*' | tr -dc '0-9\n' | paste -sd, -)
+PAGE_TOTAL=$(echo "$PAGE" | grep -o 'id="listenerTotal"[^>]*>[0-9]*' | tr -dc '0-9')
+kill $HIGH_PID 2>/dev/null
+wait $HIGH_PID 2>/dev/null
+if [ "$HIGH_LISTENERS" -ge 1 ] && [ "$QUIET_LISTENERS" = "0" ] && [ "$BAND_COUNTS" = "1,0" ] && [ "$PAGE_TOTAL" = "1" ]; then
+    echo "  PASS: high=$HIGH_LISTENERS stream=$QUIET_LISTENERS bands=$BAND_COUNTS total=$PAGE_TOTAL"
+    PASS=$((PASS + 1))
+else
+    echo "  FAIL: high=$HIGH_LISTENERS stream=$QUIET_LISTENERS bands=$BAND_COUNTS total=$PAGE_TOTAL (expected high>=1, stream=0, bands=1,0, total=1)"
+    FAIL=$((FAIL + 1))
+fi
+
 echo "=== Results ==="
 echo "Passed: $PASS"
 echo "Failed: $FAIL"
