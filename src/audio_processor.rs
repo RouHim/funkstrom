@@ -1,3 +1,4 @@
+use bytes::Bytes;
 #[cfg(test)]
 use crossbeam_channel::unbounded;
 use crossbeam_channel::Sender;
@@ -5,17 +6,17 @@ use log::{debug, error, info, warn};
 use std::io::ErrorKind;
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
-use tokio::sync::{watch, Notify};
+use tokio::sync::watch;
 
 use crate::audio_metadata::TrackMetadata;
-pub(crate) use crate::ffmpeg_process::AudioChunk;
 use crate::ffmpeg_process::{
     calculate_backoff_ms, is_url_input, resolve_ffmpeg_path, AudioProcess,
 };
-use crate::format::{get_codec_for_format, get_muxer_for_format};
+use crate::format::Format;
+use crate::listeners::Listeners;
 use crate::playback_director::TimelineSnapshot;
 
 // Constants for audio processing configuration
@@ -27,7 +28,7 @@ pub struct FFmpegProcessor {
     pub(crate) sample_rate: u32,
     pub(crate) bitrate: u32,
     pub(crate) channels: u8,
-    pub(crate) format: String,
+    pub(crate) format: Format,
 }
 
 impl FFmpegProcessor {
@@ -36,7 +37,7 @@ impl FFmpegProcessor {
         sample_rate: u32,
         bitrate: u32,
         channels: u8,
-        format: String,
+        format: Format,
     ) -> Self {
         let ffmpeg_path = resolve_ffmpeg_path(ffmpeg_path, std::env::var("FFMPEG_PATH").ok());
         debug!("Using FFmpeg executable: {}", ffmpeg_path);
@@ -90,8 +91,8 @@ impl FFmpegProcessor {
         seek_offset_secs: Option<f64>,
         metadata: Option<&TrackMetadata>,
     ) -> Vec<String> {
-        let codec = get_codec_for_format(&self.format);
-        let muxer = get_muxer_for_format(&self.format);
+        let codec = self.format.codec();
+        let muxer = self.format.muxer();
 
         let mut args = Vec::new();
 
@@ -104,16 +105,13 @@ impl FFmpegProcessor {
 
         args.extend(["-re".to_string(), "-i".to_string(), input.to_string()]);
 
-        // Pass metadata as codec tags for OGG/FLAC container formats
-        // so Vorbis/Opus/FLAC comment headers carry track info
-        if let Some(meta) = metadata {
-            let fmt = self.format.to_lowercase();
-            if fmt == "ogg" || fmt == "opus" || fmt == "vorbis" || fmt == "flac" {
-                args.push("-metadata".to_string());
-                args.push(format!("title={}", meta.title));
-                args.push("-metadata".to_string());
-                args.push(format!("artist={}", meta.artist));
-            }
+        // Container formats carry track info in their comment headers; ICY
+        // handles the formats that have no comment header to write.
+        if let Some(meta) = metadata.filter(|_| self.format.wants_container_tags()) {
+            args.push("-metadata".to_string());
+            args.push(format!("title={}", meta.title));
+            args.push("-metadata".to_string());
+            args.push(format!("artist={}", meta.artist));
         }
 
         args.extend([
@@ -170,10 +168,9 @@ impl FFmpegProcessor {
     pub fn start_timeline_streaming_service(
         self,
         mut timeline_rx: watch::Receiver<TimelineSnapshot>,
-        chunk_tx: Sender<AudioChunk>,
+        chunk_tx: Sender<Bytes>,
         is_paused: Arc<AtomicBool>,
-        listener_count: Arc<AtomicUsize>,
-        listener_notify: Arc<Notify>,
+        listeners: Listeners,
     ) {
         tokio::spawn(async move {
             let mut current_process: Option<AudioProcess> = None;
@@ -204,7 +201,7 @@ impl FFmpegProcessor {
 
             loop {
                 // Idle detection: pause FFmpeg when no listeners
-                if listener_count.load(Ordering::SeqCst) == 0 {
+                if listeners.count() == 0 {
                     if idle_since.is_none() {
                         idle_since = Some(Instant::now());
                         info!("No listeners, entering grace period");
@@ -224,7 +221,7 @@ impl FFmpegProcessor {
 
                         loop {
                             tokio::select! {
-                                _ = listener_notify.notified() => {
+                                _ = listeners.wait_for_first_listener() => {
                                     info!("Listener connected, resuming FFmpeg processing");
                                     break;
                                 }
@@ -325,9 +322,8 @@ impl FFmpegProcessor {
                     {
                         Ok((process, Ok(Some(chunk)))) => {
                             current_process = Some(process);
-                            let audio_chunk = AudioChunk { data: chunk };
 
-                            if chunk_tx.send(audio_chunk).is_err() {
+                            if chunk_tx.send(chunk).is_err() {
                                 warn!("Failed to send audio chunk - receiver dropped");
                                 break;
                             }
@@ -445,7 +441,7 @@ pub(crate) mod tests {
 
     #[test]
     fn given_local_input_with_seek_when_building_ffmpeg_args_then_places_ss_before_re_and_i() {
-        let processor = FFmpegProcessor::new(None, 48000, 192, 2, "mp3".to_string());
+        let processor = FFmpegProcessor::new(None, 48000, 192, 2, Format::Mp3);
         let args = processor.build_ffmpeg_args("/tmp/song.mp3", Some(12.5), None);
 
         let ss_index = args
@@ -468,7 +464,7 @@ pub(crate) mod tests {
 
     #[test]
     fn given_url_input_with_seek_when_building_ffmpeg_args_then_omits_ss_and_keeps_re_before_i() {
-        let processor = FFmpegProcessor::new(None, 48000, 192, 2, "mp3".to_string());
+        let processor = FFmpegProcessor::new(None, 48000, 192, 2, Format::Mp3);
         let args = processor.build_ffmpeg_args("https://example.com/stream.mp3", Some(42.0), None);
 
         assert!(!args.iter().any(|arg| arg == "-ss"));
@@ -486,14 +482,14 @@ pub(crate) mod tests {
 
     #[test]
     fn given_local_input_without_seek_when_building_ffmpeg_args_then_omits_ss() {
-        let processor = FFmpegProcessor::new(None, 48000, 192, 2, "mp3".to_string());
+        let processor = FFmpegProcessor::new(None, 48000, 192, 2, Format::Mp3);
         let args = processor.build_ffmpeg_args("/tmp/song.mp3", None, None);
         assert!(!args.iter().any(|arg| arg == "-ss"));
     }
 
     #[test]
     fn given_zero_or_negative_seek_when_building_ffmpeg_args_then_omits_ss() {
-        let processor = FFmpegProcessor::new(None, 48000, 192, 2, "mp3".to_string());
+        let processor = FFmpegProcessor::new(None, 48000, 192, 2, Format::Mp3);
         let args_zero = processor.build_ffmpeg_args("/tmp/song.mp3", Some(0.0), None);
         let args_negative = processor.build_ffmpeg_args("/tmp/song.mp3", Some(-1.0), None);
 
@@ -503,7 +499,7 @@ pub(crate) mod tests {
 
     #[test]
     fn given_audio_conversion_when_building_ffmpeg_args_then_disables_video_streams() {
-        let processor = FFmpegProcessor::new(None, 48000, 192, 2, "mp3".to_string());
+        let processor = FFmpegProcessor::new(None, 48000, 192, 2, Format::Mp3);
         let args = processor.build_ffmpeg_args("/tmp/song.flac", None, None);
         assert!(args.iter().any(|arg| arg == "-vn"));
     }
@@ -526,22 +522,14 @@ exit 0
 "#,
         );
 
-        let processor =
-            FFmpegProcessor::new(Some(fake_ffmpeg_path), 48000, 192, 2, "mp3".to_string());
+        let processor = FFmpegProcessor::new(Some(fake_ffmpeg_path), 48000, 192, 2, Format::Mp3);
         let (timeline_tx, timeline_rx) =
             watch::channel(snapshot_with("https://example.com/ungated-stream", 0));
-        let (chunk_tx, chunk_rx) = unbounded::<AudioChunk>();
+        let (chunk_tx, chunk_rx) = unbounded::<Bytes>();
         let is_paused = Arc::new(AtomicBool::new(false));
-        let listener_count = Arc::new(AtomicUsize::new(0));
-        let listener_notify = Arc::new(Notify::new());
+        let listeners = Listeners::new();
 
-        processor.start_timeline_streaming_service(
-            timeline_rx,
-            chunk_tx,
-            is_paused,
-            listener_count,
-            listener_notify,
-        );
+        processor.start_timeline_streaming_service(timeline_rx, chunk_tx, is_paused, listeners);
 
         let recv_result =
             tokio::task::spawn_blocking(move || chunk_rx.recv_timeout(Duration::from_millis(300)))
@@ -571,22 +559,14 @@ exit 1
 "#,
         );
 
-        let processor =
-            FFmpegProcessor::new(Some(fake_ffmpeg_path), 48000, 192, 2, "mp3".to_string());
+        let processor = FFmpegProcessor::new(Some(fake_ffmpeg_path), 48000, 192, 2, Format::Mp3);
         let (timeline_tx, timeline_rx) =
             watch::channel(snapshot_with("https://example.com/failing-stream", 0));
-        let (chunk_tx, chunk_rx) = unbounded::<AudioChunk>();
+        let (chunk_tx, chunk_rx) = unbounded::<Bytes>();
         let is_paused = Arc::new(AtomicBool::new(false));
-        let listener_count = Arc::new(AtomicUsize::new(0));
-        let listener_notify = Arc::new(Notify::new());
+        let listeners = Listeners::new();
 
-        processor.start_timeline_streaming_service(
-            timeline_rx,
-            chunk_tx,
-            is_paused,
-            listener_count,
-            listener_notify,
-        );
+        processor.start_timeline_streaming_service(timeline_rx, chunk_tx, is_paused, listeners);
 
         tokio::time::sleep(Duration::from_millis(100)).await;
 
@@ -614,20 +594,18 @@ exit 1
 
     #[tokio::test(flavor = "current_thread")]
     async fn given_no_listeners_when_processing_then_is_paused_stays_false() {
-        let processor = FFmpegProcessor::new(None, 48000, 192, 2, "mp3".to_string());
+        let processor = FFmpegProcessor::new(None, 48000, 192, 2, Format::Mp3);
         let (timeline_tx, timeline_rx) =
             watch::channel(snapshot_with("https://example.com/stream", 0));
-        let (chunk_tx, _chunk_rx) = unbounded::<AudioChunk>();
+        let (chunk_tx, _chunk_rx) = unbounded::<Bytes>();
         let is_paused = Arc::new(AtomicBool::new(false));
-        let listener_count = Arc::new(AtomicUsize::new(0));
-        let listener_notify = Arc::new(Notify::new());
+        let listeners = Listeners::new();
 
         processor.start_timeline_streaming_service(
             timeline_rx,
             chunk_tx,
             Arc::clone(&is_paused),
-            listener_count,
-            listener_notify,
+            listeners,
         );
 
         tokio::time::sleep(Duration::from_millis(80)).await;
@@ -652,7 +630,7 @@ exit 1
 
     #[test]
     fn given_ogg_format_with_metadata_when_building_args_then_includes_metadata_tags() {
-        let processor = FFmpegProcessor::new(None, 48000, 192, 2, "ogg".to_string());
+        let processor = FFmpegProcessor::new(None, 48000, 192, 2, Format::Ogg);
         let metadata = test_metadata();
         let args = processor.build_ffmpeg_args("/tmp/song.flac", None, Some(&metadata));
 
@@ -671,18 +649,29 @@ exit 1
     }
 
     #[test]
-    fn given_flac_format_with_metadata_when_building_args_then_includes_metadata_tags() {
-        let processor = FFmpegProcessor::new(None, 48000, 192, 2, "flac".to_string());
-        let metadata = test_metadata();
-        let args = processor.build_ffmpeg_args("/tmp/song.flac", None, Some(&metadata));
+    fn given_ogg_format_when_building_args_then_uses_vorbis_encoder_and_ogg_muxer() {
+        let processor = FFmpegProcessor::new(None, 48000, 192, 2, Format::Ogg);
+        let args = processor.build_ffmpeg_args("/tmp/song.flac", None, None);
 
-        let meta_count = args.iter().filter(|a| *a == "-metadata").count();
-        assert_eq!(meta_count, 2, "expected two -metadata args for FLAC");
+        let muxer = args
+            .iter()
+            .position(|a| a == "-f")
+            .map(|i| args[i + 1].as_str());
+        let codec = args
+            .iter()
+            .position(|a| a == "-acodec")
+            .map(|i| args[i + 1].as_str());
+        assert_eq!(
+            muxer,
+            Some("ogg"),
+            "ogg streams must not fall back to the mp3 muxer"
+        );
+        assert_eq!(codec, Some("libvorbis"));
     }
 
     #[test]
     fn given_mp3_format_with_metadata_when_building_args_then_excludes_metadata_tags() {
-        let processor = FFmpegProcessor::new(None, 48000, 192, 2, "mp3".to_string());
+        let processor = FFmpegProcessor::new(None, 48000, 192, 2, Format::Mp3);
         let metadata = test_metadata();
         let args = processor.build_ffmpeg_args("/tmp/song.mp3", None, Some(&metadata));
 
@@ -694,7 +683,7 @@ exit 1
 
     #[test]
     fn given_aac_format_with_metadata_when_building_args_then_excludes_metadata_tags() {
-        let processor = FFmpegProcessor::new(None, 48000, 192, 2, "aac".to_string());
+        let processor = FFmpegProcessor::new(None, 48000, 192, 2, Format::Aac);
         let metadata = test_metadata();
         let args = processor.build_ffmpeg_args("/tmp/song.aac", None, Some(&metadata));
 
@@ -706,7 +695,7 @@ exit 1
 
     #[test]
     fn given_ogg_format_without_metadata_when_building_args_then_excludes_metadata_tags() {
-        let processor = FFmpegProcessor::new(None, 48000, 192, 2, "ogg".to_string());
+        let processor = FFmpegProcessor::new(None, 48000, 192, 2, Format::Ogg);
         let args = processor.build_ffmpeg_args("/tmp/song.flac", None, None);
 
         assert!(
@@ -718,7 +707,7 @@ exit 1
 
     #[tokio::test(flavor = "current_thread")]
     async fn given_listeners_present_when_processing_then_idle_detection_is_noop() {
-        // With listener_count > 0, idle detection should never engage.
+        // With a listener present, idle detection should never engage.
         let (_temp_dir, fake_ffmpeg_path) = create_fake_ffmpeg_script(
             r#"#!/bin/sh
 printf 'audio'
@@ -726,21 +715,19 @@ exit 0
 "#,
         );
 
-        let processor =
-            FFmpegProcessor::new(Some(fake_ffmpeg_path), 48000, 192, 2, "mp3".to_string());
+        let processor = FFmpegProcessor::new(Some(fake_ffmpeg_path), 48000, 192, 2, Format::Mp3);
         let (timeline_tx, timeline_rx) =
             watch::channel(snapshot_with("https://example.com/active-stream", 0));
-        let (chunk_tx, chunk_rx) = unbounded::<AudioChunk>();
+        let (chunk_tx, chunk_rx) = unbounded::<Bytes>();
         let is_paused = Arc::new(AtomicBool::new(false));
-        let listener_count = Arc::new(AtomicUsize::new(1)); // Listeners present
-        let listener_notify = Arc::new(Notify::new());
+        let listeners = Listeners::new();
+        let _listener = listeners.acquire(); // Listeners present
 
         processor.start_timeline_streaming_service(
             timeline_rx,
             chunk_tx,
             Arc::clone(&is_paused),
-            listener_count,
-            listener_notify,
+            listeners,
         );
 
         // Use try_recv loop instead of spawn_blocking so the current_thread runtime
@@ -770,7 +757,7 @@ exit 0
 
     #[tokio::test(flavor = "current_thread")]
     async fn given_no_listeners_when_grace_period_not_expired_then_is_paused_stays_false() {
-        // With listener_count = 0 but grace period not expired, is_paused stays false.
+        // With no listeners but the grace period not expired, is_paused stays false.
         let (_temp_dir, fake_ffmpeg_path) = create_fake_ffmpeg_script(
             r#"#!/bin/sh
 printf 'audio'
@@ -778,21 +765,18 @@ exit 0
 "#,
         );
 
-        let processor =
-            FFmpegProcessor::new(Some(fake_ffmpeg_path), 48000, 192, 2, "mp3".to_string());
+        let processor = FFmpegProcessor::new(Some(fake_ffmpeg_path), 48000, 192, 2, Format::Mp3);
         let (timeline_tx, timeline_rx) =
             watch::channel(snapshot_with("https://example.com/idle-grace-stream", 0));
-        let (chunk_tx, _chunk_rx) = unbounded::<AudioChunk>();
+        let (chunk_tx, _chunk_rx) = unbounded::<Bytes>();
         let is_paused = Arc::new(AtomicBool::new(false));
-        let listener_count = Arc::new(AtomicUsize::new(0)); // No listeners
-        let listener_notify = Arc::new(Notify::new());
+        let listeners = Listeners::new(); // No listeners
 
         processor.start_timeline_streaming_service(
             timeline_rx,
             chunk_tx,
             Arc::clone(&is_paused),
-            listener_count,
-            listener_notify,
+            listeners,
         );
 
         // Wait well under the 60s grace period

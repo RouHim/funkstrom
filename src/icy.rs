@@ -75,43 +75,65 @@ fn build_icy_metadata_block(artist_title: &str, stream_url: Option<&str>) -> Vec
     block
 }
 
-/// Process a chunk of audio data, splitting at `metaint` boundaries and inserting
-/// ICY metadata blocks. Returns output blocks that are sent to the client in order.
+/// Interval between ICY metadata blocks, advertised as `icy-metaint`.
+pub(crate) const METADATA_INTERVAL: usize = 16000;
+
+/// One listener's ICY framing: splits that listener's audio at `metaint`
+/// boundaries and inserts a metadata block at each one.
 ///
-/// Maintains `bytes_since_meta` and `last_meta_str` across calls so metadata
-/// boundaries stay aligned and change detection works across chunks.
-pub(crate) fn process_audio_with_icy(
-    chunk: Bytes,
+/// Per connection, because the byte offset and the last announced track are
+/// properties of the connection, not of the stream. The interval and the
+/// artwork URL are fixed for its lifetime.
+pub(crate) struct IcyWriter {
     metaint: usize,
-    bytes_since_meta: &mut usize,
-    last_meta_str: &mut String,
-    current_meta_str: &str,
-    stream_url: Option<&str>,
-) -> Vec<Bytes> {
-    let mut output = Vec::new();
-    let mut offset = 0;
-    while offset < chunk.len() {
-        let remaining_in_interval = metaint - *bytes_since_meta;
-        let consume = remaining_in_interval.min(chunk.len() - offset);
+    stream_url: Option<String>,
+    bytes_since_meta: usize,
+    last_meta_str: String,
+}
 
-        if consume > 0 {
-            output.push(chunk.slice(offset..offset + consume));
-            offset += consume;
-            *bytes_since_meta += consume;
-        }
-
-        if *bytes_since_meta >= metaint {
-            let block: Vec<u8> = if *current_meta_str != *last_meta_str {
-                *last_meta_str = current_meta_str.to_string();
-                build_icy_metadata_block(last_meta_str, stream_url)
-            } else {
-                vec![0x00]
-            };
-            output.push(Bytes::from(block));
-            *bytes_since_meta = 0;
+impl IcyWriter {
+    pub(crate) fn new(metaint: usize, stream_url: Option<String>) -> Self {
+        Self {
+            metaint,
+            stream_url,
+            bytes_since_meta: 0,
+            last_meta_str: String::new(),
         }
     }
-    output
+
+    /// Splits `chunk` at metadata boundaries and returns the blocks to send, in
+    /// order: audio, metadata, audio, ...
+    ///
+    /// Byte counters start at 0 from the first audio byte, so no metadata block
+    /// leads the stream (VLC and GStreamer's icydemux count from the HTTP body
+    /// start; a leading block would be read as audio and misalign every
+    /// boundary after it).
+    pub(crate) fn push(&mut self, chunk: Bytes, current_meta_str: &str) -> Vec<Bytes> {
+        let mut output = Vec::new();
+        let mut offset = 0;
+        while offset < chunk.len() {
+            let remaining_in_interval = self.metaint.saturating_sub(self.bytes_since_meta);
+            let consume = remaining_in_interval.min(chunk.len() - offset);
+
+            if consume > 0 {
+                output.push(chunk.slice(offset..offset + consume));
+                offset += consume;
+                self.bytes_since_meta += consume;
+            }
+
+            if self.bytes_since_meta >= self.metaint {
+                let block: Vec<u8> = if current_meta_str != self.last_meta_str {
+                    self.last_meta_str = current_meta_str.to_string();
+                    build_icy_metadata_block(&self.last_meta_str, self.stream_url.as_deref())
+                } else {
+                    vec![0x00]
+                };
+                output.push(Bytes::from(block));
+                self.bytes_since_meta = 0;
+            }
+        }
+        output
+    }
 }
 
 /// Render the info page HTML by substituting placeholders in the template via string replacement.
@@ -224,36 +246,20 @@ mod tests {
         assert!(content.contains("StreamUrl='http://example.com/cover.jpg';"));
     }
 
-    // --- process_audio_with_icy tests ---
+    // --- IcyWriter tests ---
 
     #[test]
     fn given_bytes_since_meta_zero_when_short_chunk_then_all_output_is_audio() {
         // Regression: no metadata block must appear at byte 0 of the stream.
         let chunk = Bytes::from(vec![0xAA; 100]);
-        let mut bytes_since_meta = 0;
-        let mut last_meta_str = String::new();
+        let mut writer = IcyWriter::new(16000, None);
 
-        let blocks = process_audio_with_icy(
-            chunk,
-            16000,
-            &mut bytes_since_meta,
-            &mut last_meta_str,
-            "Some Artist - Some Track",
-            None,
-        );
+        let blocks = writer.push(chunk, "Some Artist - Some Track");
 
-        // All blocks are audio — no metadata injected
-        assert!(!blocks.is_empty());
-        for block in &blocks {
-            assert!(
-                block.len() > 1 || !block.is_empty(),
-                "all blocks under metaint should be audio chunks"
-            );
-        }
         assert_eq!(blocks.len(), 1);
         assert_eq!(blocks[0].len(), 100);
-        assert_eq!(bytes_since_meta, 100);
-        assert_eq!(last_meta_str, ""); // unchanged — no boundary hit
+        assert_eq!(writer.bytes_since_meta, 100);
+        assert_eq!(writer.last_meta_str, ""); // unchanged — no boundary hit
     }
 
     #[test]
@@ -261,95 +267,59 @@ mod tests {
         // bytes_since_meta at 15900, chunk of 200 bytes.
         // Should produce: 100 bytes audio, metadata block, 100 bytes audio.
         let chunk = Bytes::from(vec![0xBB; 200]);
-        let mut bytes_since_meta = 15900;
-        let mut last_meta_str = String::new();
+        let mut writer = IcyWriter::new(16000, None);
+        writer.bytes_since_meta = 15900;
 
-        let blocks = process_audio_with_icy(
-            chunk,
-            16000,
-            &mut bytes_since_meta,
-            &mut last_meta_str,
-            "Artist - Title",
-            None,
-        );
+        let blocks = writer.push(chunk, "Artist - Title");
 
         assert_eq!(blocks.len(), 3, "audio, metadata, audio");
-        // First block: audio, 100 bytes (fills remaining interval)
         assert_eq!(blocks[0].len(), 100);
-        // Second block: metadata block
         assert!(
             blocks[1].len() > 1,
-            "metadata block must be more than empty \\x00"
+            "metadata block must be more than empty \x00"
         );
-        // Third block: remaining 100 bytes of audio
         assert_eq!(blocks[2].len(), 100);
-        // Counter must reset after metadata boundary
-        assert_eq!(bytes_since_meta, 100);
-        // last_meta_str must be updated
-        assert_eq!(last_meta_str, "Artist - Title");
+        assert_eq!(writer.bytes_since_meta, 100);
+        assert_eq!(writer.last_meta_str, "Artist - Title");
     }
 
     #[test]
     fn given_metadata_unchanged_when_boundary_hit_then_empty_block() {
         let chunk = Bytes::from(vec![0xCC; 16000]);
-        let mut bytes_since_meta = 15900;
-        let mut last_meta_str = String::from("Artist - Title");
+        let mut writer = IcyWriter::new(16000, None);
+        writer.bytes_since_meta = 15900;
+        writer.last_meta_str = String::from("Artist - Title");
 
-        let blocks = process_audio_with_icy(
-            chunk,
-            16000,
-            &mut bytes_since_meta,
-            &mut last_meta_str,
-            "Artist - Title", // same as last_meta_str
-            None,
-        );
+        let blocks = writer.push(chunk, "Artist - Title");
 
         assert_eq!(blocks.len(), 3);
-        // Metadata block should be single zero byte
         assert_eq!(blocks[1].len(), 1);
         assert_eq!(blocks[1][0], 0x00);
-        // last_meta_str unchanged
-        assert_eq!(last_meta_str, "Artist - Title");
+        assert_eq!(writer.last_meta_str, "Artist - Title");
     }
 
     #[test]
     fn given_metadata_changed_when_boundary_hit_then_full_block_and_counter_update() {
         let chunk = Bytes::from(vec![0xDD; 16000]);
-        let mut bytes_since_meta = 15900;
-        let mut last_meta_str = String::from("Old Artist - Old Title");
+        let mut writer = IcyWriter::new(16000, None);
+        writer.bytes_since_meta = 15900;
+        writer.last_meta_str = String::from("Old Artist - Old Title");
 
-        let blocks = process_audio_with_icy(
-            chunk,
-            16000,
-            &mut bytes_since_meta,
-            &mut last_meta_str,
-            "New Artist - New Title",
-            None,
-        );
+        let blocks = writer.push(chunk, "New Artist - New Title");
 
         assert_eq!(blocks.len(), 3);
-        // Metadata block must be > 1 byte (not empty)
         assert!(blocks[1].len() > 1);
-        // last_meta_str updates to new value
-        assert_eq!(last_meta_str, "New Artist - New Title");
+        assert_eq!(writer.last_meta_str, "New Artist - New Title");
     }
 
     #[test]
     fn given_chunk_spanning_multiple_boundaries_then_metadata_at_each() {
         // 50000 bytes, metaint=16000 → boundaries at 16000, 32000, 48000
-        // Metadata unchanged → all empty blocks
         let chunk = Bytes::from(vec![0xEE; 50000]);
-        let mut bytes_since_meta = 0;
-        let mut last_meta_str = String::from("Track A - Song A");
+        let mut writer = IcyWriter::new(16000, None);
+        writer.last_meta_str = String::from("Track A - Song A");
 
-        let blocks = process_audio_with_icy(
-            chunk,
-            16000,
-            &mut bytes_since_meta,
-            &mut last_meta_str,
-            "Track A - Song A", // unchanged
-            None,
-        );
+        let blocks = writer.push(chunk, "Track A - Song A");
 
         // Layout: A=[16000] M=[empty] A=[16000] M=[empty] A=[16000] M=[empty] A=[2000]
         assert_eq!(blocks.len(), 7);
@@ -358,56 +328,70 @@ mod tests {
         assert_eq!(blocks[1][0], 0x00);
         assert_eq!(blocks[2].len(), 16000);
         assert_eq!(blocks[3].len(), 1);
-        assert_eq!(blocks[3][0], 0x00);
         assert_eq!(blocks[4].len(), 16000);
         assert_eq!(blocks[5].len(), 1);
-        assert_eq!(blocks[5][0], 0x00);
         assert_eq!(blocks[6].len(), 2000);
-        assert_eq!(bytes_since_meta, 2000);
-        assert_eq!(last_meta_str, "Track A - Song A");
+        assert_eq!(writer.bytes_since_meta, 2000);
+        assert_eq!(writer.last_meta_str, "Track A - Song A");
     }
 
     #[test]
     fn given_chunk_exactly_at_metaint_boundary_then_only_metadata_emitted() {
-        // bytes_since_meta already at metaint, so chunk should trigger metadata right away
         let chunk = Bytes::from(vec![0xFF; 100]);
-        let mut bytes_since_meta = 16000;
-        let mut last_meta_str = String::new();
+        let mut writer = IcyWriter::new(16000, None);
+        writer.bytes_since_meta = 16000;
 
-        let blocks = process_audio_with_icy(
-            chunk,
-            16000,
-            &mut bytes_since_meta,
-            &mut last_meta_str,
-            "Artist - Track",
-            None,
-        );
+        let blocks = writer.push(chunk, "Artist - Track");
 
-        // First: metadata (boundary already reached), then 100 bytes audio
         assert_eq!(blocks.len(), 2);
         assert!(blocks[0].len() > 1, "first block is metadata");
         assert_eq!(blocks[1].len(), 100, "second block is audio");
-        assert_eq!(bytes_since_meta, 100);
+        assert_eq!(writer.bytes_since_meta, 100);
     }
 
     #[test]
-    fn given_empty_chunk_when_processing_then_no_output() {
-        let chunk = Bytes::new();
-        let mut bytes_since_meta = 0;
-        let mut last_meta_str = String::new();
+    fn given_empty_chunk_when_pushing_then_no_output() {
+        let mut writer = IcyWriter::new(16000, None);
 
-        let blocks = process_audio_with_icy(
-            chunk,
-            16000,
-            &mut bytes_since_meta,
-            &mut last_meta_str,
-            "Artist - Track",
-            None,
-        );
+        let blocks = writer.push(Bytes::new(), "Artist - Track");
 
         assert!(blocks.is_empty());
-        assert_eq!(bytes_since_meta, 0);
-        assert_eq!(last_meta_str, "");
+        assert_eq!(writer.bytes_since_meta, 0);
+        assert_eq!(writer.last_meta_str, "");
+    }
+
+    #[test]
+    fn given_counter_past_metaint_when_pushing_then_metadata_emitted_without_underflow() {
+        // The writer must survive a counter that already passed the boundary
+        // rather than subtracting past zero.
+        let mut writer = IcyWriter::new(16000, None);
+        writer.bytes_since_meta = 20000;
+
+        let blocks = writer.push(Bytes::from(vec![0x11; 10]), "Artist - Track");
+
+        assert_eq!(blocks.len(), 2, "metadata first, then the audio");
+        assert!(blocks[0].len() > 1);
+        assert_eq!(blocks[1].len(), 10);
+        assert_eq!(writer.bytes_since_meta, 10);
+    }
+
+    #[test]
+    fn given_stream_url_when_pushing_then_metadata_block_contains_stream_url() {
+        let chunk = Bytes::from(vec![0u8; 32000]); // spans two 16000 boundaries
+        let mut writer = IcyWriter::new(16000, Some("http://example.com/cover.jpg".to_string()));
+
+        let blocks = writer.push(chunk, "Artist - Title");
+
+        let meta_block = blocks
+            .iter()
+            .find(|b| b.len() > 1 && b[0] > 0)
+            .expect("expected a metadata block");
+        let content = String::from_utf8_lossy(&meta_block[1..]);
+        assert!(
+            content.contains("StreamUrl='http://example.com/cover.jpg'"),
+            "expected StreamUrl in metadata, got: {}",
+            content
+        );
     }
 
     // --- extract_cover_from_file tests ---
@@ -483,39 +467,6 @@ mod tests {
         assert!(result.is_some(), "expected cover art to be extracted");
         let (_data, mime_type) = result.unwrap();
         assert_eq!(mime_type, "image/jpeg");
-    }
-
-    // --- process_audio_with_icy StreamUrl test ---
-
-    #[test]
-    fn given_stream_url_when_processing_audio_then_metadata_block_contains_stream_url() {
-        let chunk = Bytes::from(vec![0u8; 32000]); // spans two 16000 boundaries
-        let mut bytes_since_meta: usize = 0;
-        let mut last_meta_str = String::new();
-        let stream_url = Some("http://example.com/cover.jpg");
-
-        let blocks = process_audio_with_icy(
-            chunk,
-            16000,
-            &mut bytes_since_meta,
-            &mut last_meta_str,
-            "Artist - Title",
-            stream_url,
-        );
-
-        // We should have at least one metadata block
-        assert!(!blocks.is_empty());
-        // Find the metadata block (the one starting with a non-zero count byte)
-        let meta_block = blocks
-            .iter()
-            .find(|b| b.len() > 1 && b[0] > 0)
-            .expect("expected a metadata block");
-        let content = String::from_utf8_lossy(&meta_block[1..]);
-        assert!(
-            content.contains("StreamUrl='http://example.com/cover.jpg'"),
-            "expected StreamUrl in metadata, got: {}",
-            content
-        );
     }
 
     // --- render_info_page tests ---

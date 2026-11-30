@@ -10,27 +10,32 @@ mod hearthis_client;
 mod icy;
 mod library_db;
 mod library_scanner;
+mod listener_session;
+mod listeners;
 mod m3u_parser;
 mod playback_director;
 mod schedule_engine;
 mod server_icecast;
 mod server_swagger;
 
-use audio_processor::{AudioChunk, FFmpegProcessor};
+use audio_processor::FFmpegProcessor;
 use audio_reader::AudioReader;
+use bytes::Bytes;
 use cli::get_config_path;
 use config::Config;
 use crossbeam_channel::{unbounded, Receiver};
 use fanout_buffer::{FanoutBuffer, SharedFanoutBuffer};
+use format::Format;
 use library_db::LibraryDatabase;
 use library_scanner::LibraryScanner;
+use listeners::Listeners;
 use playback_director::{PlaybackDirector, TimelineSnapshot};
 use schedule_engine::{PlaylistCommand, ScheduleEngine};
-use server_icecast::{IcecastServer, StreamBufferEntry};
+use server_icecast::{IcecastServer, Station, StreamEndpoint};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicUsize};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
-use tokio::sync::{watch, Notify};
+use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
 // Avoid musl's default allocator due to lackluster performance
@@ -44,11 +49,10 @@ type AudioPipeline = (Vec<StreamPipeline>, watch::Receiver<TimelineSnapshot>);
 struct StreamPipeline {
     name: String,
     buffer: SharedFanoutBuffer,
-    receiver: Receiver<AudioChunk>,
+    receiver: Receiver<Bytes>,
     bitrate: u32,
-    format: String,
-    listeners: Arc<AtomicUsize>,
-    notify: Arc<Notify>,
+    format: Format,
+    listeners: Listeners,
     is_paused: Arc<AtomicBool>,
 }
 
@@ -70,25 +74,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     // Set up streaming buffers and buffer writers for each stream
     let mut buffer_writer_handles = Vec::new();
-    let mut stream_buffers = Vec::new();
+    let mut stream_endpoints = Vec::new();
 
     for pipeline in stream_pipelines {
         let handle = start_buffer_writer(pipeline.buffer.clone(), pipeline.receiver);
         buffer_writer_handles.push(handle);
 
-        stream_buffers.push((
+        stream_endpoints.push(StreamEndpoint::new(
             pipeline.name,
             pipeline.buffer,
             pipeline.bitrate,
-            pipeline.format.clone(),
+            pipeline.format,
             pipeline.listeners,
-            pipeline.notify,
             pipeline.is_paused,
         ));
     }
 
     // Start server
-    let server_handle = start_server(&config, stream_buffers, timeline_rx);
+    let server_handle = start_server(&config, stream_endpoints, timeline_rx);
 
     log_server_urls(&config);
 
@@ -201,7 +204,6 @@ fn setup_audio_pipeline(
         return Err("No tracks found for initial playlist".into());
     }
 
-    let listener_count = Arc::new(AtomicUsize::new(0));
     let director = Arc::new(Mutex::new(PlaybackDirector::new(initial_playlist)));
 
     {
@@ -247,11 +249,10 @@ fn setup_audio_pipeline(
             stream_config.sample_rate,
             stream_config.bitrate,
             stream_config.channels,
-            stream_config.format.clone(),
+            stream_config.format,
         );
 
-        let listeners = listener_count.clone();
-        let notify = Arc::new(Notify::new());
+        let listeners = Listeners::new();
         let is_paused = Arc::new(AtomicBool::new(false));
         let buffer = FanoutBuffer::new(1000, 50 * 1024 * 1024).shared();
 
@@ -269,7 +270,6 @@ fn setup_audio_pipeline(
             audio_tx,
             is_paused.clone(),
             listeners.clone(),
-            notify.clone(),
         );
 
         stream_pipelines.push(StreamPipeline {
@@ -277,9 +277,8 @@ fn setup_audio_pipeline(
             buffer,
             receiver: audio_rx,
             bitrate: stream_config.bitrate,
-            format: stream_config.format.clone(),
+            format: stream_config.format,
             listeners,
-            notify,
             is_paused,
         });
     }
@@ -295,7 +294,7 @@ fn setup_audio_pipeline(
 
 fn start_buffer_writer(
     stream_buffer: SharedFanoutBuffer,
-    audio_rx: Receiver<AudioChunk>,
+    audio_rx: Receiver<Bytes>,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
         loop {
@@ -306,7 +305,7 @@ fn start_buffer_writer(
             .await
             {
                 Ok(Ok(audio_data)) => match stream_buffer.write() {
-                    Ok(mut buffer) => buffer.push(audio_data.data),
+                    Ok(mut buffer) => buffer.push(audio_data),
                     Err(e) => {
                         log::error!("Failed to lock fanout buffer for write: {}", e);
                         break;
@@ -327,22 +326,23 @@ fn start_buffer_writer(
 
 fn start_server(
     config: &Config,
-    stream_buffers: Vec<StreamBufferEntry>,
+    stream_endpoints: Vec<StreamEndpoint>,
     timeline_rx: watch::Receiver<TimelineSnapshot>,
 ) -> JoinHandle<()> {
     let server = IcecastServer::new(
-        stream_buffers,
-        config.station.name.clone(),
-        config.station.description.clone(),
-        config.station.genre.clone(),
+        stream_endpoints,
+        Station::new(
+            config.station.name.clone(),
+            config.station.description.clone(),
+            config.station.genre.clone(),
+        ),
         timeline_rx,
         config.server.public_url.clone(),
+        config.server.port,
     );
 
-    let public_url = config.server.public_url.clone();
-    let port = config.server.port;
     tokio::spawn(async move {
-        if let Err(e) = server.start_server(public_url, port).await {
+        if let Err(e) = server.start_server().await {
             log::error!("Server failed: {}", e);
         }
     })

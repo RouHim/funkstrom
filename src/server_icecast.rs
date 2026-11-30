@@ -1,101 +1,95 @@
 use crate::fanout_buffer::SharedFanoutBuffer;
 use crate::playback_director::TimelineSnapshot;
 use crate::server_swagger;
+use bytes::Bytes;
 
-use crate::format::get_mime_type_for_format;
+use crate::format::Format;
+use crate::icy::{IcyWriter, METADATA_INTERVAL};
+use crate::listener_session::{ListenerSession, LISTENER_IDLE_TIMEOUT};
+use crate::listeners::Listeners;
 use futures_core::Stream;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::sync::{mpsc, watch};
 use warp::{http::HeaderMap, Filter, Reply};
 
 pub(crate) use crate::icy::{
-    extract_cover_from_file, process_audio_with_icy, render_info_page, InfoPageContext,
-    StatusResponse, StreamLink, StreamStatus,
+    extract_cover_from_file, render_info_page, InfoPageContext, StatusResponse, StreamLink,
+    StreamStatus,
 };
 
 // JSON response structures for serialization
 const VERSION: &str = include_str!(concat!(env!("OUT_DIR"), "/version.txt"));
 
-// RAII guard for listener tracking
-struct ListenerGuard {
-    listeners: Arc<AtomicUsize>,
-    _notify: Arc<tokio::sync::Notify>,
-}
-
-impl ListenerGuard {
-    fn new(listeners: Arc<AtomicUsize>, notify: Arc<tokio::sync::Notify>) -> Self {
-        let was_zero = listeners.fetch_add(1, Ordering::SeqCst) == 0;
-        if was_zero {
-            notify.notify_one();
-        }
-        Self {
-            listeners,
-            _notify: notify,
-        }
-    }
-}
-
-impl Drop for ListenerGuard {
-    fn drop(&mut self) {
-        self.listeners.fetch_sub(1, Ordering::SeqCst);
-    }
-}
-
-// Context for handling stream requests
+/// Station identity: the same for every stream and every page.
 #[derive(Clone)]
-struct StreamContext {
+pub struct Station {
+    pub name: String,
+    pub description: String,
+    pub genre: String,
+}
+
+impl Station {
+    pub fn new(name: String, description: String, genre: String) -> Self {
+        Self {
+            name,
+            description,
+            genre,
+        }
+    }
+}
+
+/// One configured stream: its audio ring, its encoder settings and its
+/// listenership. Built once per pipeline and shared with the routes.
+#[derive(Clone)]
+pub struct StreamEndpoint {
+    name: String,
     buffer: SharedFanoutBuffer,
     bitrate: u32,
-    format: String,
-    station_name: String,
-    station_description: String,
-    station_genre: String,
-    listeners: Arc<AtomicUsize>,
-    notify: Arc<tokio::sync::Notify>,
-    timeline_rx: watch::Receiver<TimelineSnapshot>,
-    cover_url: Option<String>,
+    format: Format,
+    listeners: Listeners,
+    is_paused: Arc<AtomicBool>,
+}
+
+impl StreamEndpoint {
+    pub fn new(
+        name: String,
+        buffer: SharedFanoutBuffer,
+        bitrate: u32,
+        format: Format,
+        listeners: Listeners,
+        is_paused: Arc<AtomicBool>,
+    ) -> Self {
+        Self {
+            name,
+            buffer,
+            bitrate,
+            format,
+            listeners,
+            is_paused,
+        }
+    }
 }
 
 #[derive(Clone)]
 pub struct IcecastServer {
     streams: Arc<Vec<StreamEndpoint>>,
-    station_name: String,
-    station_description: String,
-    station_genre: String,
+    station: Station,
     timeline_rx: watch::Receiver<TimelineSnapshot>,
     public_url: Option<String>,
+    /// Absolute base for stream and page URLs, resolved once at construction so
+    /// a request never has to guess the address it is served from.
+    base_url: String,
     port: u16,
     start_time: Instant,
     /// Artwork presence for the track currently rendered, keyed by path so a
     /// repeated page render does not re-read the file's tags.
     cover_presence: Arc<Mutex<Option<(String, bool)>>>,
 }
-
-#[derive(Clone)]
-struct StreamEndpoint {
-    name: String,
-    buffer: SharedFanoutBuffer,
-    bitrate: u32,
-    format: String,
-    listeners: Arc<AtomicUsize>,
-    notify: Arc<tokio::sync::Notify>,
-    is_paused: Arc<AtomicBool>,
-}
-
-pub type StreamBufferEntry = (
-    String,
-    SharedFanoutBuffer,
-    u32,
-    String,
-    Arc<AtomicUsize>,
-    Arc<tokio::sync::Notify>,
-    Arc<AtomicBool>,
-);
 
 fn split_hms(total_secs: u64) -> (u64, u64, u64) {
     (
@@ -126,47 +120,43 @@ impl<T> Stream for UnboundedReceiverStream<T> {
 
 impl IcecastServer {
     pub fn new(
-        stream_buffers: Vec<StreamBufferEntry>,
-        station_name: String,
-        station_description: String,
-        station_genre: String,
+        streams: Vec<StreamEndpoint>,
+        station: Station,
         timeline_rx: watch::Receiver<TimelineSnapshot>,
         public_url: Option<String>,
+        port: u16,
     ) -> Self {
-        let streams = stream_buffers
-            .into_iter()
-            .map(
-                |(name, buffer, bitrate, format, listeners, notify, is_paused)| StreamEndpoint {
-                    name,
-                    buffer,
-                    bitrate,
-                    format,
-                    listeners,
-                    notify,
-                    is_paused,
-                },
-            )
-            .collect();
+        let base_url = public_url
+            .clone()
+            .unwrap_or_else(|| format!("http://localhost:{port}"));
 
         Self {
             streams: Arc::new(streams),
-            station_name,
-            station_description,
-            station_genre,
+            station,
             timeline_rx,
             public_url,
-            port: 0,
+            base_url,
+            port,
             start_time: Instant::now(),
             cover_presence: Arc::new(Mutex::new(None)),
         }
     }
 
-    pub async fn start_server(
-        &self,
-        public_url: Option<String>,
-        port: u16,
-    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-        if public_url.is_none() {
+    /// The endpoint for `name`, or `None` when no such stream is configured.
+    fn endpoint(&self, name: &str) -> Option<&StreamEndpoint> {
+        self.streams.iter().find(|stream| stream.name == name)
+    }
+
+    /// Absolute URL of the artwork endpoint, only when the station advertises
+    /// a public address clients outside this host could reach.
+    fn cover_url(&self) -> Option<String> {
+        self.public_url
+            .as_ref()
+            .map(|url| format!("{}/cover.jpg", url))
+    }
+
+    pub async fn start_server(&self) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        if self.public_url.is_none() {
             log::warn!(
                 "No public_url configured - album art and stream URLs will not be accessible from external clients"
             );
@@ -174,47 +164,15 @@ impl IcecastServer {
 
         let server = Arc::new(self.clone());
 
-        // Build cover URL from public_url or set to None if not configured
-        let cover_url: Option<String> = public_url.as_ref().map(|url| format!("{}/cover.jpg", url));
-
         // Dynamic stream route handler
-        let streams_map = self.streams.clone();
-        let station_name = self.station_name.clone();
-        let station_description = self.station_description.clone();
-        let station_genre = self.station_genre.clone();
-        let timeline_rx = self.timeline_rx.clone();
-
         let stream_route = warp::path::param::<String>()
             .and(warp::get())
             .and(warp::header::headers_cloned())
-            .and_then(move |stream_name: String, headers: HeaderMap| {
-                let streams = streams_map.clone();
-                let station_name = station_name.clone();
-                let station_description = station_description.clone();
-                let station_genre = station_genre.clone();
-                let timeline_rx = timeline_rx.clone();
-                let cover_url = cover_url.clone();
-
-                async move {
-                    // Find the stream by name and create context
-                    for stream in streams.iter() {
-                        if stream.name == stream_name {
-                            let context = StreamContext {
-                                buffer: stream.buffer.clone(),
-                                bitrate: stream.bitrate,
-                                format: stream.format.clone(),
-                                station_name: station_name.clone(),
-                                station_description: station_description.clone(),
-                                station_genre: station_genre.clone(),
-                                listeners: stream.listeners.clone(),
-                                notify: stream.notify.clone(),
-                                timeline_rx: timeline_rx.clone(),
-                                cover_url: cover_url.clone(),
-                            };
-                            return Self::handle_stream_request(headers, context).await;
-                        }
-                    }
-                    Err(warp::reject::not_found())
+            .and_then({
+                let server = Arc::clone(&server);
+                move |stream_name: String, headers: HeaderMap| {
+                    let server = Arc::clone(&server);
+                    async move { server.handle_stream_request(stream_name, headers).await }
                 }
             });
 
@@ -290,23 +248,28 @@ impl IcecastServer {
             .or(favicon_route)
             .or(font_route);
         let bind_addr = "0.0.0.0";
-        if let Some(ref url) = public_url {
+        if let Some(ref url) = self.public_url {
             log::info!("Starting Funkstrom server on {}", url);
             log::info!("API Docs: {}/api-docs", url);
         } else {
-            log::info!("Starting Funkstrom server on {}:{}", bind_addr, port);
+            log::info!("Starting Funkstrom server on {}:{}", bind_addr, self.port);
         }
 
-        let addr: std::net::SocketAddr = format!("{}:{}", bind_addr, port).parse()?;
+        let addr: std::net::SocketAddr = format!("{}:{}", bind_addr, self.port).parse()?;
         warp::serve(routes).run(addr).await;
         Ok(())
     }
 
     async fn handle_stream_request(
+        &self,
+        stream_name: String,
         headers: HeaderMap,
-        context: StreamContext,
     ) -> Result<impl Reply, warp::Rejection> {
-        log::info!("New client connected for streaming");
+        let endpoint = self
+            .endpoint(&stream_name)
+            .ok_or_else(warp::reject::not_found)?;
+
+        log::info!("New client connected for stream '{}'", stream_name);
 
         let user_agent = headers
             .get("user-agent")
@@ -328,82 +291,38 @@ impl IcecastServer {
             .map(|v| v.trim() == "1")
             .unwrap_or(false);
 
-        let format_lower = context.format.to_lowercase();
-        let icy_metadata_supported = matches!(format_lower.as_str(), "mp3" | "aac");
+        let icy_metadata_supported = endpoint.format.supports_icy();
         let do_icy_metadata = icy_metadata_requested && icy_metadata_supported;
 
         if icy_metadata_requested && !icy_metadata_supported {
             log::debug!(
                 "Client requested ICY metadata but format '{}' does not support it",
-                context.format
+                endpoint.format
             );
         }
 
-        let (tx, rx) = mpsc::unbounded_channel();
-        let buffer = context.buffer.clone();
-        let listeners = context.listeners.clone();
-        let notify = context.notify.clone();
-        let timeline_rx = context.timeline_rx.clone();
-        let cover_url = context.cover_url.clone();
-        let do_icy_metadata_clone = do_icy_metadata;
+        let (tx, rx) = mpsc::unbounded_channel::<Result<Bytes, warp::Error>>();
+        let icy = do_icy_metadata.then(|| IcyWriter::new(METADATA_INTERVAL, self.cover_url()));
 
-        const METADATA_INTERVAL: usize = 16000;
+        let mut session = ListenerSession::new(
+            endpoint.buffer.clone(),
+            &endpoint.listeners,
+            self.timeline_rx.clone(),
+            icy,
+            LISTENER_IDLE_TIMEOUT,
+        )
+        .map_err(|e| {
+            log::error!("Failed to start listener session: {}", e);
+            warp::reject::reject()
+        })?;
+
         tokio::spawn(async move {
-            let _guard = ListenerGuard::new(listeners, notify);
-            let mut cursor = match buffer.write() {
-                Ok(guard) => guard.new_cursor_with_burst(50),
-                Err(e) => {
-                    log::error!("Failed to initialize listener cursor: {}", e);
-                    return;
-                }
-            };
-            let mut last_data_time = Instant::now();
-            let timeout_duration = Duration::from_secs(30);
-
-            // byte counters start at 0 from first audio byte; no initial metadata block
-            // (VLC, GStreamer icydemux count from HTTP body start — a leading block
-            //  would be treated as audio, permanently misaligning all metadata boundaries)
-            let mut bytes_since_meta: usize = 0;
-            let mut last_meta_str = String::new();
-
-            loop {
-                let chunk = match buffer.read() {
-                    Ok(guard) => guard.read_from_cursor(&mut cursor),
-                    Err(e) => {
-                        log::error!("Failed to lock fanout buffer for read: {}", e);
-                        break;
+            while let Some(blocks) = session.next_blocks().await {
+                for block in blocks {
+                    if tx.send(Ok(block)).is_err() {
+                        log::info!("Client disconnected");
+                        return;
                     }
-                };
-
-                if let Some(chunk) = chunk {
-                    if do_icy_metadata_clone {
-                        let current_meta = timeline_rx.borrow().current_metadata.to_icy_metadata();
-                        for block in process_audio_with_icy(
-                            chunk,
-                            METADATA_INTERVAL,
-                            &mut bytes_since_meta,
-                            &mut last_meta_str,
-                            &current_meta,
-                            cover_url.as_deref(),
-                        ) {
-                            if tx.send(Ok(block)).is_err() {
-                                log::info!("Client disconnected");
-                                return;
-                            }
-                        }
-                    } else {
-                        if tx.send(Ok::<_, warp::Error>(chunk)).is_err() {
-                            log::info!("Client disconnected");
-                            break;
-                        }
-                    }
-                    last_data_time = Instant::now();
-                } else {
-                    if last_data_time.elapsed() > timeout_duration {
-                        log::warn!("No data available for too long, disconnecting client");
-                        break;
-                    }
-                    tokio::time::sleep(Duration::from_millis(50)).await;
                 }
             }
         });
@@ -413,7 +332,7 @@ impl IcecastServer {
         let server_version = format!("{}/{}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
 
         let mut response_builder = warp::http::Response::builder()
-            .header("Content-Type", get_mime_type_for_format(&format_lower))
+            .header("Content-Type", endpoint.format.mime())
             .header("Cache-Control", "no-cache, no-store")
             .header("Connection", "close")
             .header("Pragma", "no-cache")
@@ -421,10 +340,10 @@ impl IcecastServer {
             .header("Access-Control-Allow-Origin", "*")
             .header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
             .header("Access-Control-Allow-Headers", "Content-Type")
-            .header("icy-name", &context.station_name)
-            .header("icy-description", &context.station_description)
-            .header("icy-genre", &context.station_genre)
-            .header("icy-br", context.bitrate.to_string())
+            .header("icy-name", &self.station.name)
+            .header("icy-description", &self.station.description)
+            .header("icy-genre", &self.station.genre)
+            .header("icy-br", endpoint.bitrate.to_string())
             .header("Server", &server_version);
 
         if do_icy_metadata {
@@ -455,7 +374,7 @@ impl IcecastServer {
                     }
                 };
                 let is_paused = stream.is_paused.load(Ordering::SeqCst);
-                let listeners = stream.listeners.load(Ordering::SeqCst);
+                let listeners = stream.listeners.count();
 
                 let status = if is_running && is_paused {
                     "idle".to_string()
@@ -477,9 +396,9 @@ impl IcecastServer {
             .collect();
 
         let response = StatusResponse {
-            station_name: self.station_name.clone(),
-            station_description: self.station_description.clone(),
-            station_genre: self.station_genre.clone(),
+            station_name: self.station.name.clone(),
+            station_description: self.station.description.clone(),
+            station_genre: self.station.genre.clone(),
             streams,
             uptime: {
                 let (h, m, s) = split_hms(self.start_time.elapsed().as_secs());
@@ -565,10 +484,7 @@ impl IcecastServer {
         let snapshot = self.timeline_rx.borrow().clone();
         let metadata = &snapshot.current_metadata;
 
-        let base_url = self
-            .public_url
-            .clone()
-            .unwrap_or_else(|| format!("http://0.0.0.0:{}", self.port));
+        let base_url = self.base_url.clone();
 
         // Build streams list for template context
         let streams: Vec<StreamLink> = self
@@ -579,9 +495,9 @@ impl IcecastServer {
                 name: stream.name.clone(),
                 bitrate: stream.bitrate,
                 url: format!("{}/{}", base_url, stream.name),
-                mime: get_mime_type_for_format(&stream.format).to_string(),
-                format: stream.format.clone(),
-                listeners: stream.listeners.load(Ordering::SeqCst),
+                mime: stream.format.mime().to_string(),
+                format: stream.format.to_string(),
+                listeners: stream.listeners.count(),
                 is_active: index == 0,
             })
             .collect();
@@ -592,9 +508,7 @@ impl IcecastServer {
             .map(|s| s.name.clone())
             .unwrap_or_else(|| "stream".to_string());
         let first_bitrate = first.map(|s| s.bitrate).unwrap_or(128);
-        let first_mime = first
-            .map(|s| get_mime_type_for_format(&s.format))
-            .unwrap_or("audio/mpeg");
+        let first_mime = first.map(|s| s.format.mime()).unwrap_or("audio/mpeg");
         let total_listeners: usize = streams.iter().map(|s| s.listeners).sum();
 
         let uptime = {
@@ -614,12 +528,12 @@ impl IcecastServer {
         };
 
         let context = InfoPageContext {
-            station_name: self.station_name.clone(),
+            station_name: self.station.name.clone(),
             track_title: metadata.title.clone(),
             track_artist: metadata.artist.clone(),
             album: metadata.album.clone(),
-            station_description: self.station_description.clone(),
-            station_genre: self.station_genre.clone(),
+            station_description: self.station.description.clone(),
+            station_genre: self.station.genre.clone(),
             bitrate: first_bitrate,
             public_url: base_url.clone(),
             streams,
@@ -645,44 +559,30 @@ impl IcecastServer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fanout_buffer::FanoutBuffer;
 
     #[test]
-    fn given_new_guard_when_created_then_increments_counter() {
-        let listeners = Arc::new(AtomicUsize::new(0));
-        let notify = Arc::new(tokio::sync::Notify::new());
+    fn given_endpoints_when_reporting_status_then_each_reports_its_own_listeners() {
+        let quiet = StreamEndpoint::new(
+            "quiet".to_string(),
+            FanoutBuffer::new(10, 1024).shared(),
+            128,
+            Format::Mp3,
+            Listeners::new(),
+            Arc::new(AtomicBool::new(false)),
+        );
+        let busy = StreamEndpoint::new(
+            "busy".to_string(),
+            FanoutBuffer::new(10, 1024).shared(),
+            320,
+            Format::Mp3,
+            Listeners::new(),
+            Arc::new(AtomicBool::new(false)),
+        );
+        let _listener = busy.listeners.acquire();
 
-        assert_eq!(listeners.load(Ordering::SeqCst), 0);
-        let _guard = ListenerGuard::new(listeners.clone(), notify);
-        assert_eq!(listeners.load(Ordering::SeqCst), 1);
-    }
-
-    #[test]
-    fn given_guard_when_dropped_then_decrements_counter() {
-        let listeners = Arc::new(AtomicUsize::new(1));
-        let notify = Arc::new(tokio::sync::Notify::new());
-
-        let guard = ListenerGuard::new(listeners.clone(), notify);
-        assert_eq!(listeners.load(Ordering::SeqCst), 2);
-        drop(guard);
-        assert_eq!(listeners.load(Ordering::SeqCst), 1);
-    }
-
-    #[test]
-    fn given_multiple_guards_when_one_dropped_then_counter_reflects_remaining() {
-        let listeners = Arc::new(AtomicUsize::new(0));
-        let notify = Arc::new(tokio::sync::Notify::new());
-
-        let guard1 = ListenerGuard::new(listeners.clone(), notify.clone());
-        let guard2 = ListenerGuard::new(listeners.clone(), notify.clone());
-        let guard3 = ListenerGuard::new(listeners.clone(), notify.clone());
-
-        assert_eq!(listeners.load(Ordering::SeqCst), 3);
-        drop(guard1);
-        assert_eq!(listeners.load(Ordering::SeqCst), 2);
-        drop(guard2);
-        assert_eq!(listeners.load(Ordering::SeqCst), 1);
-        drop(guard3);
-        assert_eq!(listeners.load(Ordering::SeqCst), 0);
+        assert_eq!(quiet.listeners.count(), 0);
+        assert_eq!(busy.listeners.count(), 1);
     }
 
     #[test]
