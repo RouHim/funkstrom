@@ -14,6 +14,7 @@ mod listener_session;
 mod listeners;
 mod log_text;
 mod m3u_parser;
+mod ogg_header;
 mod playback_director;
 mod schedule_engine;
 mod server_icecast;
@@ -297,6 +298,7 @@ fn start_buffer_writer(
     audio_rx: Receiver<Bytes>,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
+        let mut header_capture = ogg_header::HeaderCapture::default();
         loop {
             match tokio::task::spawn_blocking({
                 let audio_rx = audio_rx.clone();
@@ -305,7 +307,15 @@ fn start_buffer_writer(
             .await
             {
                 Ok(Ok(audio_data)) => match stream_buffer.write() {
-                    Ok(mut buffer) => buffer.push(audio_data),
+                    Ok(mut buffer) => {
+                        let seq = buffer.next_seq;
+                        if let ogg_header::CaptureStep::Complete { header, start_seq } =
+                            header_capture.push(&audio_data, seq)
+                        {
+                            buffer.install_prologue(header, start_seq, seq);
+                        }
+                        buffer.push(audio_data);
+                    }
                     Err(e) => {
                         log::error!("Failed to lock fanout buffer for write: {}", e);
                         break;

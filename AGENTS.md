@@ -50,7 +50,7 @@ cargo run -- --config config.toml
 cargo test                      # all unit tests
 cargo test <test_name>          # specific test
 ./e2e/test.sh                   # 24 E2E tests (requires running server on port 3002)
-./e2e/test_sync.sh              # 4 multi-listener sync tests (self-manages server)
+./e2e/test_sync.sh              # 5 multi-listener sync tests (self-manages server)
 
 # Lint & Format
 cargo clippy
@@ -116,7 +116,7 @@ cargo fmt
 | `src/audio_processor.rs`   | Audio pipeline orchestration — timeline-to-encoder loop, idle pause/resume, backoff                                              |
 | `src/audio_reader.rs`      | Playlist builder + schedule command service                                                                                         |
 | `src/playback_director.rs` | Timeline engine — track advancement, snapshot broadcasting                                                                          |
-| `src/fanout_buffer.rs`     | Ring buffer — chunk storage, per-listener cursors, eviction                                                                         |
+| `src/fanout_buffer.rs`     | Ring buffer — chunk storage, per-listener cursors, eviction, replayable container header                                             |
 | `src/listeners.rs`         | Per-stream listenership — count, first-listener wake-up, RAII guard                                                                 |
 | `src/listener_session.rs`  | One listener's connection — ring cursor, idle timeout, optional ICY framing                                                        |
 | `src/server_icecast.rs`    | Warp HTTP server — Icecast routes, listener tracking, info page                                                                     |
@@ -126,6 +126,7 @@ cargo fmt
 | `src/library_db.rs`        | SQLite layer — rusqlite + r2d2 pool, WAL mode, batch operations                                                                     |
 | `src/hearthis_client.rs`   | Hearthis.at API client — feed/genre endpoints, random track selection                                                               |
 | `src/m3u_parser.rs`        | M3U playlist parser — relative/absolute paths, validation                                                                           |
+| `src/ogg_header.rs`        | Ogg header capture — finds the codec header pages every late listener needs before mid-stream pages                                  |
 | `src/audio_metadata.rs`    | Track metadata extraction — audiotags + ICY/JSON formatting                                                                         |
 | `src/format.rs`             | Stream format value — codec/muxer/MIME mapping, single-parse deserialization                                                       |
 | `src/ffmpeg_process.rs`     | FFmpeg subprocess wrapper — path resolution, argv building, chunked stdout reading                                                  |
@@ -186,7 +187,7 @@ cargo fmt
 
 - Bash scripts in `e2e/`.
 - `test.sh` (24 tests): requires a pre-started server on port 3002 with `ci-config.toml`. Covers status endpoint, streaming, ICY headers and framing, per-stream listener counting, high-bitrate stream, and cover art.
-- `test_sync.sh` (4 tests): self-manages server lifecycle. Covers same-stream sync delivery, idle timeline advancement, metadata persistence across idle periods.
+- `test_sync.sh` (5 tests): self-manages server lifecycle. Covers same-stream sync delivery, idle timeline advancement, metadata persistence across idle periods, and Ogg/Opus late listeners.
 - Both use curl for HTTP requests and jq for JSON assertions.
 
 ### Test-Driven Development (TDD)

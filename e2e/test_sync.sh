@@ -16,9 +16,14 @@ echo
 
 # Helper functions
 start_server() {
+    start_server_with_config e2e/ci-config.toml
+}
+
+start_server_with_config() {
+    local config_path="$1"
     pkill funkstrom || true
     sleep 1
-    nohup cargo run --quiet -- --config e2e/ci-config.toml > "$WORK_DIR/server.log" 2>&1 &
+    nohup cargo run --quiet -- --config "$config_path" > "$WORK_DIR/server.log" 2>&1 &
     # Wait for the port instead of guessing a boot time.
     for _ in $(seq 1 60); do
         if curl -s --max-time 1 "${BASE_URL}/status" > /dev/null 2>&1; then
@@ -149,6 +154,52 @@ if [ "$LEGACY_FAIL" -eq 0 ]; then
     ((PASS++))
 else
     echo "  ✗ FAIL (existing tests: $LEGACY_PASS passed, $LEGACY_FAIL failed - regression detected)"
+    ((FAIL++))
+fi
+
+# Cleanup
+stop_server
+
+# Test 5: Ogg/Opus late listeners still get a decodable stream
+echo "Test 5: Late listener on an Opus stream receives a decodable Ogg stream"
+OPUS_CONFIG="$WORK_DIR/opus-config.toml"
+cat > "$OPUS_CONFIG" <<EOF
+[server]
+port = 3002
+public_url = "http://127.0.0.1:3002"
+
+[library]
+music_directory = "test_music"
+shuffle = false
+
+[stream.ogg]
+bitrate = 320
+format = "opus"
+sample_rate = 48000
+channels = 2
+enabled = true
+
+[station]
+name = "Funkstrom E2E Opus"
+description = "E2E Test Station"
+genre = "Test"
+EOF
+start_server_with_config "$OPUS_CONFIG"
+
+# The listener burst is 50 chunks (400 KiB), about 10 seconds at 320 kbps. The
+# Ogg header pages are emitted once per encoder run, so this join happens after
+# they have left the ring.
+echo "  Waiting 12 seconds so the Ogg header leaves the listener burst..."
+sleep 12
+timeout 3 curl -s -N "${BASE_URL}/ogg" -o "$WORK_DIR/test-audio-opus.bin" 2>/dev/null || true
+
+OPUS_CODEC=$(ffprobe -v error -show_entries stream=codec_name -of csv=p=0 "$WORK_DIR/test-audio-opus.bin" 2>/dev/null)
+if [ "$OPUS_CODEC" = "opus" ]; then
+    echo "  ✓ PASS (late listener decoded opus audio)"
+    ((PASS++))
+else
+    SIZE_OPUS=$(wc -c < "$WORK_DIR/test-audio-opus.bin" 2>/dev/null || echo 0)
+    echo "  ✗ FAIL (undecodable stream, codec: '${OPUS_CODEC}', bytes: ${SIZE_OPUS})"
     ((FAIL++))
 fi
 
