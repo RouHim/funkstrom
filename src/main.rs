@@ -22,6 +22,7 @@ use cli::get_config_path;
 use config::Config;
 use crossbeam_channel::{unbounded, Receiver};
 use fanout_buffer::{FanoutBuffer, SharedFanoutBuffer};
+use format::Format;
 use library_db::LibraryDatabase;
 use library_scanner::LibraryScanner;
 use playback_director::{PlaybackDirector, TimelineSnapshot};
@@ -46,7 +47,7 @@ struct StreamPipeline {
     buffer: SharedFanoutBuffer,
     receiver: Receiver<AudioChunk>,
     bitrate: u32,
-    format: String,
+    format: Format,
     listeners: Arc<AtomicUsize>,
     notify: Arc<Notify>,
     is_paused: Arc<AtomicBool>,
@@ -80,7 +81,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             pipeline.name,
             pipeline.buffer,
             pipeline.bitrate,
-            pipeline.format.clone(),
+            pipeline.format,
             pipeline.listeners,
             pipeline.notify,
             pipeline.is_paused,
@@ -247,7 +248,7 @@ fn setup_audio_pipeline(
             stream_config.sample_rate,
             stream_config.bitrate,
             stream_config.channels,
-            stream_config.format.clone(),
+            stream_config.format,
         );
 
         let listeners = listener_count.clone();
@@ -277,7 +278,7 @@ fn setup_audio_pipeline(
             buffer,
             receiver: audio_rx,
             bitrate: stream_config.bitrate,
-            format: stream_config.format.clone(),
+            format: stream_config.format,
             listeners,
             notify,
             is_paused,

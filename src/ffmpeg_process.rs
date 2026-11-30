@@ -157,6 +157,7 @@ mod tests {
     use super::*;
     use crate::audio_processor::tests::create_fake_ffmpeg_script;
     use crate::audio_processor::FFmpegProcessor;
+    use crate::format::Format;
     use std::path::PathBuf;
     use std::process::{Command, Stdio};
     use std::time::Duration;
@@ -415,8 +416,7 @@ echo 'ffmpeg version 7.0-fake'
 exit 0
 "#,
         );
-        let processor =
-            FFmpegProcessor::new(Some(fake_ffmpeg_path), 48000, 192, 2, "mp3".to_string());
+        let processor = FFmpegProcessor::new(Some(fake_ffmpeg_path), 48000, 192, 2, Format::Mp3);
 
         retry_while_text_file_busy(|| processor.check_ffmpeg_available())
             .expect("a zero-exit '-version' run should validate as available");
@@ -430,7 +430,7 @@ exit 0
             sample_rate: 48000,
             bitrate: 192,
             channels: 2,
-            format: "mp3".to_string(),
+            format: Format::Mp3,
         };
 
         let err = processor
@@ -449,13 +449,8 @@ exit 0
 exit 2
 "#,
         );
-        let processor = FFmpegProcessor::new(
-            Some(fake_ffmpeg_path.clone()),
-            48000,
-            192,
-            2,
-            "mp3".to_string(),
-        );
+        let processor =
+            FFmpegProcessor::new(Some(fake_ffmpeg_path.clone()), 48000, 192, 2, Format::Mp3);
 
         let err = retry_while_text_file_busy(|| processor.check_ffmpeg_available())
             .expect_err("a failing '-version' run must be reported");

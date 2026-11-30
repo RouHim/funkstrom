@@ -1,3 +1,4 @@
+use crate::format::Format;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
@@ -37,12 +38,13 @@ pub struct StationConfig {
 
 /// Configuration for an individual audio stream.
 ///
-/// Supported formats: mp3, aac, opus, ogg
+/// The format is parsed when the configuration is loaded, so an unsupported
+/// name fails startup instead of being silently encoded as mp3.
 /// Stream names must contain only alphanumeric characters, underscores, or hyphens
 #[derive(Debug, Deserialize, Serialize, Clone)]
 pub struct StreamConfig {
     pub bitrate: u32,
-    pub format: String,
+    pub format: Format,
     pub sample_rate: u32,
     pub channels: u8,
     pub enabled: bool,
@@ -51,17 +53,6 @@ pub struct StreamConfig {
 impl StreamConfig {
     /// Validates the stream configuration
     pub fn validate(&self) -> Result<(), String> {
-        // Validate format
-        match self.format.to_lowercase().as_str() {
-            "mp3" | "aac" | "opus" | "ogg" => {}
-            _ => {
-                return Err(format!(
-                    "Unsupported audio format '{}'. Supported formats: mp3, aac, opus, ogg",
-                    self.format
-                ))
-            }
-        }
-
         // Validate bitrate
         if self.bitrate < 32 || self.bitrate > 320 {
             return Err(format!(
@@ -201,7 +192,7 @@ impl Default for Config {
             "default".to_string(),
             StreamConfig {
                 bitrate: 128,
-                format: "mp3".to_string(),
+                format: Format::Mp3,
                 sample_rate: 44100,
                 channels: 2,
                 enabled: true,
@@ -240,7 +231,7 @@ mod tests {
     fn test_stream_config_validation_valid() {
         let config = StreamConfig {
             bitrate: 128,
-            format: "mp3".to_string(),
+            format: Format::Mp3,
             sample_rate: 44100,
             channels: 2,
             enabled: true,
@@ -250,25 +241,10 @@ mod tests {
     }
 
     #[test]
-    fn test_stream_config_validation_invalid_format() {
-        let config = StreamConfig {
-            bitrate: 128,
-            format: "flac".to_string(),
-            sample_rate: 44100,
-            channels: 2,
-            enabled: true,
-        };
-
-        let result = config.validate();
-        assert!(result.is_err());
-        assert!(result.unwrap_err().contains("Unsupported audio format"));
-    }
-
-    #[test]
     fn test_stream_config_validation_invalid_bitrate() {
         let config = StreamConfig {
             bitrate: 512,
-            format: "mp3".to_string(),
+            format: Format::Mp3,
             sample_rate: 44100,
             channels: 2,
             enabled: true,
@@ -283,7 +259,7 @@ mod tests {
     fn test_stream_config_validation_invalid_sample_rate() {
         let config = StreamConfig {
             bitrate: 128,
-            format: "mp3".to_string(),
+            format: Format::Mp3,
             sample_rate: 99999,
             channels: 2,
             enabled: true,
@@ -298,7 +274,7 @@ mod tests {
     fn test_stream_config_validation_invalid_channels() {
         let config = StreamConfig {
             bitrate: 128,
-            format: "mp3".to_string(),
+            format: Format::Mp3,
             sample_rate: 44100,
             channels: 5,
             enabled: true,
@@ -330,7 +306,7 @@ mod tests {
             "test@stream".to_string(),
             StreamConfig {
                 bitrate: 128,
-                format: "mp3".to_string(),
+                format: Format::Mp3,
                 sample_rate: 44100,
                 channels: 2,
                 enabled: true,
@@ -440,10 +416,10 @@ enabled = true
 
     #[test]
     fn test_multiple_formats_validation() {
-        for format in &["mp3", "aac", "opus", "ogg"] {
+        for format in Format::NAMES {
             let config = StreamConfig {
                 bitrate: 128,
-                format: format.to_string(),
+                format: Format::parse(format).expect("declared format should parse"),
                 sample_rate: 44100,
                 channels: 2,
                 enabled: true,
@@ -457,6 +433,76 @@ enabled = true
     }
 
     #[test]
+    fn given_uppercase_format_in_config_file_when_loaded_then_keeps_that_format() {
+        let toml_content = r#"
+[server]
+port = 3002
+
+[library]
+music_directory = "/music"
+shuffle = false
+repeat = true
+
+[stream.odd]
+bitrate = 192
+format = "OGG"
+sample_rate = 44100
+channels = 2
+enabled = true
+
+[station]
+name = "Case Test"
+description = "desc"
+genre = "Test"
+"#;
+
+        let mut temp_file = NamedTempFile::new().unwrap();
+        temp_file.write_all(toml_content.as_bytes()).unwrap();
+        temp_file.flush().unwrap();
+
+        let config = Config::from_file(&temp_file.path().to_path_buf())
+            .expect("uppercase format must load, not silently degrade");
+        assert_eq!(config.stream["odd"].format, Format::Ogg);
+        assert_eq!(config.stream["odd"].format.mime(), "audio/ogg");
+    }
+
+    #[test]
+    fn given_unsupported_format_in_config_file_when_loaded_then_fails_at_startup() {
+        let toml_content = r#"
+[server]
+port = 3002
+
+[library]
+music_directory = "/music"
+shuffle = false
+repeat = true
+
+[stream.odd]
+bitrate = 192
+format = "flac"
+sample_rate = 44100
+channels = 2
+enabled = true
+
+[station]
+name = "Format Test"
+description = "desc"
+genre = "Test"
+"#;
+
+        let mut temp_file = NamedTempFile::new().unwrap();
+        temp_file.write_all(toml_content.as_bytes()).unwrap();
+        temp_file.flush().unwrap();
+
+        let err = Config::from_file(&temp_file.path().to_path_buf())
+            .expect_err("an unsupported output format must fail at load");
+        assert!(
+            err.to_string().contains("Unsupported audio format"),
+            "expected format error, got: {err}"
+        );
+    }
+
+    #[test]
     fn test_valid_stream_names() {
         let mut config = Config::default();
 
@@ -467,7 +513,7 @@ enabled = true
                 name.to_string(),
                 StreamConfig {
                     bitrate: 128,
-                    format: "mp3".to_string(),
+                    format: Format::Mp3,
                     sample_rate: 44100,
                     channels: 2,
                     enabled: true,

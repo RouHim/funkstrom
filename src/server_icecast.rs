@@ -2,7 +2,7 @@ use crate::fanout_buffer::SharedFanoutBuffer;
 use crate::playback_director::TimelineSnapshot;
 use crate::server_swagger;
 
-use crate::format::get_mime_type_for_format;
+use crate::format::Format;
 use futures_core::Stream;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -51,7 +51,7 @@ impl Drop for ListenerGuard {
 struct StreamContext {
     buffer: SharedFanoutBuffer,
     bitrate: u32,
-    format: String,
+    format: Format,
     station_name: String,
     station_description: String,
     station_genre: String,
@@ -81,7 +81,7 @@ struct StreamEndpoint {
     name: String,
     buffer: SharedFanoutBuffer,
     bitrate: u32,
-    format: String,
+    format: Format,
     listeners: Arc<AtomicUsize>,
     notify: Arc<tokio::sync::Notify>,
     is_paused: Arc<AtomicBool>,
@@ -91,7 +91,7 @@ pub type StreamBufferEntry = (
     String,
     SharedFanoutBuffer,
     u32,
-    String,
+    Format,
     Arc<AtomicUsize>,
     Arc<tokio::sync::Notify>,
     Arc<AtomicBool>,
@@ -202,7 +202,7 @@ impl IcecastServer {
                             let context = StreamContext {
                                 buffer: stream.buffer.clone(),
                                 bitrate: stream.bitrate,
-                                format: stream.format.clone(),
+                                format: stream.format,
                                 station_name: station_name.clone(),
                                 station_description: station_description.clone(),
                                 station_genre: station_genre.clone(),
@@ -328,8 +328,7 @@ impl IcecastServer {
             .map(|v| v.trim() == "1")
             .unwrap_or(false);
 
-        let format_lower = context.format.to_lowercase();
-        let icy_metadata_supported = matches!(format_lower.as_str(), "mp3" | "aac");
+        let icy_metadata_supported = context.format.supports_icy();
         let do_icy_metadata = icy_metadata_requested && icy_metadata_supported;
 
         if icy_metadata_requested && !icy_metadata_supported {
@@ -413,7 +412,7 @@ impl IcecastServer {
         let server_version = format!("{}/{}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
 
         let mut response_builder = warp::http::Response::builder()
-            .header("Content-Type", get_mime_type_for_format(&format_lower))
+            .header("Content-Type", context.format.mime())
             .header("Cache-Control", "no-cache, no-store")
             .header("Connection", "close")
             .header("Pragma", "no-cache")
@@ -579,8 +578,8 @@ impl IcecastServer {
                 name: stream.name.clone(),
                 bitrate: stream.bitrate,
                 url: format!("{}/{}", base_url, stream.name),
-                mime: get_mime_type_for_format(&stream.format).to_string(),
-                format: stream.format.clone(),
+                mime: stream.format.mime().to_string(),
+                format: stream.format.to_string(),
                 listeners: stream.listeners.load(Ordering::SeqCst),
                 is_active: index == 0,
             })
@@ -592,9 +591,7 @@ impl IcecastServer {
             .map(|s| s.name.clone())
             .unwrap_or_else(|| "stream".to_string());
         let first_bitrate = first.map(|s| s.bitrate).unwrap_or(128);
-        let first_mime = first
-            .map(|s| get_mime_type_for_format(&s.format))
-            .unwrap_or("audio/mpeg");
+        let first_mime = first.map(|s| s.format.mime()).unwrap_or("audio/mpeg");
         let total_listeners: usize = streams.iter().map(|s| s.listeners).sum();
 
         let uptime = {
