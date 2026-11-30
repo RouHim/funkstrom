@@ -1,3 +1,9 @@
+## [1.7.1](https://github.com/RouHim/funkstrom/compare/1.7.0...1.7.1) (2026-11-30)
+
+### Bug Fixes
+
+* **stream:** count listeners per stream ([3fc5efc](https://github.com/RouHim/funkstrom/commit/3fc5efc524104c9ac6c7aa35f767034f59864436))
+
 # [1.7.0](https://github.com/RouHim/funkstrom/compare/1.6.29...1.7.0) (2026-11-29)
 
 ### Bug Fixes
