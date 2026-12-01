@@ -413,11 +413,12 @@ fn start_nightly_rescan(scanner: LibraryScanner) -> JoinHandle<()> {
 
 /// Run the blocking scan on the blocking pool so the async runtime (HTTP,
 /// timeline ticks, scheduler) keeps running during a multi-hour scan.
-async fn run_incremental_scan(scanner: LibraryScanner) -> Result<ScanResult, String> {
+async fn run_incremental_scan(
+    scanner: LibraryScanner,
+) -> Result<ScanResult, Box<dyn std::error::Error + Send + Sync>> {
     match tokio::task::spawn_blocking(move || scanner.incremental_scan()).await {
-        Ok(Ok(result)) => Ok(result),
-        Ok(Err(error)) => Err(error.to_string()),
-        Err(error) => Err(format!("library scan task failed: {}", error)),
+        Ok(result) => result,
+        Err(error) => Err(format!("library scan task failed: {}", error).into()),
     }
 }
 

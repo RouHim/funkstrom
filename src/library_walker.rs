@@ -9,7 +9,7 @@ const AUDIO_EXTENSIONS: [&str; 8] = ["mp3", "wav", "flac", "ogg", "aac", "m4a", 
 
 /// Maximum number of warnings logged per error class. Large libraries with a
 /// broken mount must not flood the log; the total stays visible in `errors`.
-const MAX_LOGGED_ERRORS: usize = 10;
+const MAX_LOGGED_WARNINGS: usize = 10;
 
 #[derive(Debug, Default)]
 pub struct WalkOutcome {
@@ -27,8 +27,7 @@ pub struct WalkOutcome {
 /// ancestor stack stops cycles.
 pub fn collect_audio_files(root: &Path) -> Result<WalkOutcome, Box<dyn Error + Send + Sync>> {
     let mut state = WalkState::default();
-    let mut ancestors = HashSet::new();
-    walk(root, true, &mut ancestors, &mut state)?;
+    walk(root, true, &mut state)?;
     Ok(state.outcome)
 }
 
@@ -37,12 +36,13 @@ struct WalkState {
     outcome: WalkOutcome,
     directory_error_warnings: usize,
     entry_error_warnings: usize,
+    /// Canonical directories on the current recursion stack: stops symlink cycles.
+    ancestors: HashSet<PathBuf>,
 }
 
 fn walk(
     dir: &Path,
     is_root: bool,
-    ancestors: &mut HashSet<PathBuf>,
     state: &mut WalkState,
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
     let canonical = match fs::canonicalize(dir) {
@@ -56,7 +56,7 @@ fn walk(
         }
     };
 
-    if ancestors.contains(&canonical) {
+    if state.ancestors.contains(&canonical) {
         warn!("Skipping symlink cycle at {:?}", dir);
         return Ok(());
     }
@@ -72,7 +72,7 @@ fn walk(
         }
     };
 
-    ancestors.insert(canonical.clone());
+    state.ancestors.insert(canonical.clone());
     for entry in entries {
         let entry = match entry {
             Ok(entry) => entry,
@@ -92,10 +92,10 @@ fn walk(
         };
 
         if file_type.is_dir() {
-            walk(&path, false, ancestors, state)?;
+            walk(&path, false, state)?;
         } else if file_type.is_symlink() {
             match fs::metadata(&path) {
-                Ok(metadata) if metadata.is_dir() => walk(&path, false, ancestors, state)?,
+                Ok(metadata) if metadata.is_dir() => walk(&path, false, state)?,
                 Ok(_) => push_audio_file(path, state),
                 Err(error) => record_entry_error(&path, &error, state),
             }
@@ -103,7 +103,7 @@ fn walk(
             push_audio_file(path, state);
         }
     }
-    ancestors.remove(&canonical);
+    state.ancestors.remove(&canonical);
 
     Ok(())
 }
@@ -118,7 +118,7 @@ fn record_directory_error(dir: &Path, error: &io::Error, state: &mut WalkState) 
     state.outcome.had_directory_errors = true;
     state.outcome.errors.push(format!("{:?}: {}", dir, error));
 
-    if state.directory_error_warnings < MAX_LOGGED_ERRORS {
+    if state.directory_error_warnings < MAX_LOGGED_WARNINGS {
         warn!("Skipping unreadable directory {:?}: {}", dir, error);
         state.directory_error_warnings += 1;
     } else {
@@ -129,7 +129,7 @@ fn record_directory_error(dir: &Path, error: &io::Error, state: &mut WalkState) 
 fn record_entry_error(path: &Path, error: &io::Error, state: &mut WalkState) {
     state.outcome.errors.push(format!("{:?}: {}", path, error));
 
-    if state.entry_error_warnings < MAX_LOGGED_ERRORS {
+    if state.entry_error_warnings < MAX_LOGGED_WARNINGS {
         warn!("Skipping unreadable entry {:?}: {}", path, error);
         state.entry_error_warnings += 1;
     } else {

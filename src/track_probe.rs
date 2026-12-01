@@ -22,16 +22,6 @@ pub struct TrackProbe {
     warnings: WarningCounters,
 }
 
-impl Clone for TrackProbe {
-    fn clone(&self) -> Self {
-        Self {
-            ffprobe_path: self.ffprobe_path.clone(),
-            // A clone starts a fresh scan: each scan gets its own warning budget.
-            warnings: WarningCounters::default(),
-        }
-    }
-}
-
 #[derive(Default)]
 struct WarningCounters {
     spawn: AtomicUsize,

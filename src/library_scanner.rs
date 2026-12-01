@@ -1,4 +1,4 @@
-use crate::library_db::{LibraryDatabase, TrackRecord};
+use crate::library_db::{FileStat, LibraryDatabase, TrackRecord};
 use crate::library_walker::{collect_audio_files, WalkOutcome};
 use crate::track_probe::TrackProbe;
 use log::{debug, info, warn};
@@ -12,7 +12,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 const SCAN_BATCH_SIZE: usize = 1000;
 const SCAN_PROGRESS_INTERVAL: usize = 1000;
 const MAX_SCAN_WORKERS: usize = 8;
-const MAX_LOGGED_FILE_ERRORS: usize = 10;
+const MAX_LOGGED_WARNINGS: usize = 10;
 
 #[derive(Debug)]
 pub struct ScanResult {
@@ -23,11 +23,29 @@ pub struct ScanResult {
     pub errors: Vec<String>,
 }
 
-#[derive(Clone)]
 pub struct LibraryScanner {
     music_directory: PathBuf,
     db: LibraryDatabase,
     probe: TrackProbe,
+}
+
+struct ProbeRun<'a> {
+    result: &'a mut ScanResult,
+    processed: usize,
+    logged_errors: usize,
+    total: usize,
+    started: Instant,
+}
+
+impl Clone for LibraryScanner {
+    fn clone(&self) -> Self {
+        Self {
+            music_directory: self.music_directory.clone(),
+            db: self.db.clone(),
+            // Each scheduled scan gets a fresh warning budget.
+            probe: TrackProbe::new(),
+        }
+    }
 }
 
 impl LibraryScanner {
@@ -58,10 +76,13 @@ impl LibraryScanner {
         info!("Found {} audio files", total);
         result.errors.extend(walk.errors);
 
-        let started = Instant::now();
-        let mut processed = 0usize;
-        let mut logged_errors = 0usize;
-        let mut batch = Vec::with_capacity(SCAN_BATCH_SIZE);
+        let mut run = ProbeRun {
+            result: &mut result,
+            processed: 0,
+            logged_errors: 0,
+            total,
+            started: Instant::now(),
+        };
 
         if total > 0 {
             info!(
@@ -71,26 +92,7 @@ impl LibraryScanner {
             );
         }
 
-        self.probe_files_parallel(&walk.files, |path, probe_result| {
-            processed += 1;
-            match probe_result {
-                Ok(track) => {
-                    batch.push(track);
-                    if batch.len() >= SCAN_BATCH_SIZE {
-                        self.commit_added_batch(&mut batch, &mut result);
-                    }
-                }
-                Err(error) => {
-                    log_file_error(&mut logged_errors, path, &error);
-                    result.errors.push(format!("{:?}: {}", path, error));
-                }
-            }
-
-            if processed.is_multiple_of(SCAN_PROGRESS_INTERVAL) {
-                log_scan_progress(processed, total, started);
-            }
-        });
-        self.commit_added_batch(&mut batch, &mut result);
+        self.probe_into_batches(&walk.files, Self::commit_added_batch, &mut run);
 
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)?
@@ -113,12 +115,7 @@ impl LibraryScanner {
         let mut result = Self::empty_scan_result();
 
         let track_keys = self.db.get_track_keys()?;
-        let mut existing_map: HashMap<String, (i64, i64)> = track_keys
-            .into_iter()
-            .map(|(_id, file_path, last_modified, file_size)| {
-                (file_path, (last_modified, file_size))
-            })
-            .collect();
+        let mut existing_map: HashMap<String, FileStat> = track_keys.into_iter().collect();
 
         let WalkOutcome {
             files,
@@ -142,9 +139,9 @@ impl LibraryScanner {
             };
 
             match file_metadata(&file_path) {
-                Ok((current_mtime, current_size)) => {
-                    if let Some((db_mtime, db_size)) = existing_map.remove(file_path_str) {
-                        if current_mtime != db_mtime || current_size != db_size {
+                Ok(current_stat) => {
+                    if let Some(db_stat) = existing_map.remove(file_path_str) {
+                        if current_stat != db_stat {
                             changed_files.push(file_path);
                         } else {
                             result.unchanged += 1;
@@ -160,9 +157,14 @@ impl LibraryScanner {
             }
         }
 
-        let started = Instant::now();
         let total = new_files.len() + changed_files.len();
-        let mut processed = 0usize;
+        let mut run = ProbeRun {
+            result: &mut result,
+            processed: 0,
+            logged_errors,
+            total,
+            started: Instant::now(),
+        };
 
         if total > 0 {
             info!(
@@ -172,49 +174,8 @@ impl LibraryScanner {
             );
         }
 
-        let mut add_batch = Vec::with_capacity(SCAN_BATCH_SIZE);
-        self.probe_files_parallel(&new_files, |path, probe_result| {
-            processed += 1;
-            match probe_result {
-                Ok(track) => {
-                    add_batch.push(track);
-                    if add_batch.len() >= SCAN_BATCH_SIZE {
-                        self.commit_added_batch(&mut add_batch, &mut result);
-                    }
-                }
-                Err(error) => {
-                    log_file_error(&mut logged_errors, path, &error);
-                    result.errors.push(format!("{:?}: {}", path, error));
-                }
-            }
-
-            if processed.is_multiple_of(SCAN_PROGRESS_INTERVAL) {
-                log_scan_progress(processed, total, started);
-            }
-        });
-        self.commit_added_batch(&mut add_batch, &mut result);
-
-        let mut update_batch = Vec::with_capacity(SCAN_BATCH_SIZE);
-        self.probe_files_parallel(&changed_files, |path, probe_result| {
-            processed += 1;
-            match probe_result {
-                Ok(track) => {
-                    update_batch.push(track);
-                    if update_batch.len() >= SCAN_BATCH_SIZE {
-                        self.commit_updated_batch(&mut update_batch, &mut result);
-                    }
-                }
-                Err(error) => {
-                    log_file_error(&mut logged_errors, path, &error);
-                    result.errors.push(format!("{:?}: {}", path, error));
-                }
-            }
-
-            if processed.is_multiple_of(SCAN_PROGRESS_INTERVAL) {
-                log_scan_progress(processed, total, started);
-            }
-        });
-        self.commit_updated_batch(&mut update_batch, &mut result);
+        self.probe_into_batches(&new_files, Self::commit_added_batch, &mut run);
+        self.probe_into_batches(&changed_files, Self::commit_updated_batch, &mut run);
 
         if had_directory_errors || !found_audio_files {
             if !existing_map.is_empty() {
@@ -244,6 +205,39 @@ impl LibraryScanner {
         }
 
         Ok(result)
+    }
+
+    fn probe_into_batches(
+        &self,
+        files: &[PathBuf],
+        commit: fn(&Self, &mut Vec<TrackRecord>, &mut ScanResult),
+        run: &mut ProbeRun,
+    ) {
+        if files.is_empty() {
+            return;
+        }
+
+        let mut batch = Vec::with_capacity(SCAN_BATCH_SIZE);
+        self.probe_files_parallel(files, |path, probe_result| {
+            run.processed += 1;
+            match probe_result {
+                Ok(track) => {
+                    batch.push(track);
+                    if batch.len() >= SCAN_BATCH_SIZE {
+                        commit(self, &mut batch, &mut *run.result);
+                    }
+                }
+                Err(error) => {
+                    log_file_error(&mut run.logged_errors, path, &error);
+                    run.result.errors.push(format!("{:?}: {}", path, error));
+                }
+            }
+
+            if run.processed.is_multiple_of(SCAN_PROGRESS_INTERVAL) {
+                log_scan_progress(run.processed, run.total, run.started);
+            }
+        });
+        commit(self, &mut batch, run.result);
     }
 
     fn probe_files_parallel<F>(&self, files: &[PathBuf], mut on_result: F)
@@ -368,10 +362,13 @@ impl LibraryScanner {
     }
 }
 
-fn file_metadata(path: &Path) -> Result<(i64, i64), Box<dyn Error + Send + Sync>> {
+fn file_metadata(path: &Path) -> Result<FileStat, Box<dyn Error + Send + Sync>> {
     let metadata = fs::metadata(path)?;
-    let mtime = metadata.modified()?.duration_since(UNIX_EPOCH)?.as_secs() as i64;
-    Ok((mtime, metadata.len() as i64))
+    let modified = metadata.modified()?.duration_since(UNIX_EPOCH)?.as_secs() as i64;
+    Ok(FileStat {
+        modified,
+        size: metadata.len() as i64,
+    })
 }
 
 fn scan_worker_count(file_count: usize) -> usize {
@@ -403,7 +400,7 @@ fn log_scan_progress(processed: usize, total: usize, started: Instant) {
 }
 
 fn log_file_error(logged_errors: &mut usize, path: &Path, error: &dyn std::fmt::Display) {
-    if *logged_errors < MAX_LOGGED_FILE_ERRORS {
+    if *logged_errors < MAX_LOGGED_WARNINGS {
         warn!("Failed to process file {:?}: {}", path, error);
     } else {
         debug!("Failed to process file {:?}: {}", path, error);

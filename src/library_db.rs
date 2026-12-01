@@ -4,7 +4,13 @@ use r2d2_sqlite::SqliteConnectionManager;
 use rusqlite::{params, OptionalExtension, Result as SqliteResult};
 use std::error::Error;
 
-type TrackKey = (i64, String, i64, i64);
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FileStat {
+    pub modified: i64,
+    pub size: i64,
+}
+
+type TrackKey = (String, FileStat);
 
 #[derive(Debug, Clone)]
 pub struct TrackRecord {
@@ -246,12 +252,17 @@ impl LibraryDatabase {
     pub fn get_track_keys(&self) -> Result<Vec<TrackKey>, Box<dyn Error + Send + Sync>> {
         let conn = self.pool.get()?;
 
-        let mut stmt =
-            conn.prepare("SELECT id, file_path, last_modified, file_size FROM tracks")?;
+        let mut stmt = conn.prepare("SELECT file_path, last_modified, file_size FROM tracks")?;
 
         let keys = stmt
             .query_map([], |row| {
-                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+                Ok((
+                    row.get(0)?,
+                    FileStat {
+                        modified: row.get(1)?,
+                        size: row.get(2)?,
+                    },
+                ))
             })?
             .collect::<SqliteResult<Vec<_>>>()?;
 
@@ -439,12 +450,12 @@ mod tests {
         let keys = db.get_track_keys().unwrap();
 
         assert_eq!(keys.len(), 2);
-        assert_eq!(keys[0].1, "/music/song1.mp3");
-        assert_eq!(keys[0].2, 1234567890);
-        assert_eq!(keys[0].3, 3_000_000);
-        assert_eq!(keys[1].1, "/music/song2.mp3");
-        assert_eq!(keys[1].2, 1234567890);
-        assert_eq!(keys[1].3, 3_000_000);
+        assert_eq!(keys[0].0, "/music/song1.mp3");
+        assert_eq!(keys[0].1.modified, 1234567890);
+        assert_eq!(keys[0].1.size, 3_000_000);
+        assert_eq!(keys[1].0, "/music/song2.mp3");
+        assert_eq!(keys[1].1.modified, 1234567890);
+        assert_eq!(keys[1].1.size, 3_000_000);
     }
 
     #[test]
