@@ -33,12 +33,20 @@ pub struct LibraryDatabase {
 
 impl LibraryDatabase {
     pub fn new(db_path: &str) -> Result<Self, Box<dyn Error + Send + Sync>> {
-        let manager = SqliteConnectionManager::file(db_path).with_init(|connection| {
+        // WAL is a persistent database property. Set it before the pool creates
+        // any connection; switching it per connection races with pool creation
+        // and leaves already-open connections in rollback mode.
+        {
+            let connection = rusqlite::Connection::open(db_path)?;
+            connection.busy_timeout(std::time::Duration::from_secs(5))?;
             connection.pragma_update(None, "journal_mode", "WAL")?;
+        }
+
+        let manager = SqliteConnectionManager::file(db_path).with_init(|connection| {
+            connection.busy_timeout(std::time::Duration::from_secs(5))?;
             connection.pragma_update(None, "synchronous", "NORMAL")?;
             connection.pragma_update(None, "foreign_keys", true)?;
             connection.pragma_update(None, "temp_store", "MEMORY")?;
-            connection.busy_timeout(std::time::Duration::from_secs(5))?;
             Ok(())
         });
         let pool = Pool::builder().max_size(5).build(manager)?;
@@ -487,9 +495,13 @@ mod tests {
             let busy_timeout: i64 = connection
                 .query_row("PRAGMA busy_timeout", [], |row| row.get(0))
                 .unwrap();
+            let journal_mode: String = connection
+                .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+                .unwrap();
 
             assert_eq!(synchronous, 1, "synchronous must be NORMAL");
             assert_eq!(busy_timeout, 5000);
+            assert_eq!(journal_mode, "wal");
         }
     }
 

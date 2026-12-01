@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const FFPROBE_TIMEOUT: Duration = Duration::from_secs(10);
-const FFPROBE_POLL_INTERVAL: Duration = Duration::from_millis(50);
+const FFPROBE_POLL_INTERVAL: Duration = Duration::from_millis(5);
 const MAX_LOGGED_WARNINGS: usize = 10;
 
 /// Reads tags and duration from an audio file.

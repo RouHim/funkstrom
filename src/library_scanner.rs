@@ -293,6 +293,7 @@ impl LibraryScanner {
             Ok(()) => {
                 result.added += batch.len();
                 info!("Inserted {} tracks in batch", batch.len());
+                batch.clear();
             }
             Err(error) => {
                 warn!(
@@ -323,6 +324,7 @@ impl LibraryScanner {
             Ok(()) => {
                 result.updated += batch.len();
                 info!("Updated {} tracks in batch", batch.len());
+                batch.clear();
             }
             Err(error) => {
                 warn!(
@@ -617,6 +619,38 @@ mod tests {
 
         assert_eq!(result.deleted, 0);
         assert_eq!(db.track_count().unwrap(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn given_more_files_than_one_batch_when_full_scan_then_each_track_is_added_once() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let (db, _temp_db) = create_test_db();
+        let temp_dir = TempDir::new().unwrap();
+        for index in 0..=SCAN_BATCH_SIZE {
+            create_test_audio_file(temp_dir.path(), &format!("song-{}.mp3", index));
+        }
+
+        // Instant probes keep the 1001-file fixture fast.
+        let fake_ffprobe = temp_dir.path().join("fake-ffprobe");
+        fs::write(&fake_ffprobe, "#!/bin/sh\nexit 0\n").unwrap();
+        fs::set_permissions(&fake_ffprobe, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let scanner = LibraryScanner::with_probe(
+            temp_dir.path().to_path_buf(),
+            db.clone(),
+            TrackProbe::with_ffprobe(fake_ffprobe.to_str().unwrap()),
+        );
+        let result = scanner.full_scan().unwrap();
+
+        assert_eq!(result.added, SCAN_BATCH_SIZE + 1);
+        assert!(
+            result.errors.is_empty(),
+            "unexpected errors: {:?}",
+            result.errors
+        );
+        assert_eq!(db.track_count().unwrap(), SCAN_BATCH_SIZE + 1);
     }
 
     #[cfg(unix)]
