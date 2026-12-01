@@ -158,6 +158,9 @@ audio files.
 - **Supported formats**: MP3, FLAC, OGG, M4A, WAV, and other ffmpeg-supported formats
 - **Path requirements**: Must be an absolute path, must exist and be readable
 - **Scanning**: The directory is scanned on startup and indexed in a SQLite database
+- **Scan robustness**: Unreadable subdirectories, broken symlinks, and non-UTF8 file names are skipped and logged; symlinked directories are followed, but cycles are detected. Only an unreadable `music_directory` itself aborts the scan.
+- **Parallel probing**: Files are probed in parallel (half the available cores, at most 8 workers); progress is logged every 1000 files.
+- **Duration probe**: `ffprobe` is limited to 10 seconds per file; on timeout the track keeps an unknown duration and the playback fallback applies.
 - **Example**: `"/home/radio/music"` or `"/mnt/media/audio"`
 
 #### `shuffle`
@@ -831,7 +834,20 @@ Funkstrom automatically manages your library index:
 
 - **First startup:** Full scan (reads all audio files)
 - **Subsequent startups:** Incremental scan (only checks for changes)
-- **Detection:** Automatically detects added, modified, and deleted tracks
+- **Nightly rescan:** Incremental scan at 03:00 local time; it runs on a blocking thread so streaming continues
+- **Detection:** Compares modification time and file size to detect added, modified, and deleted tracks
+- **Progress:** With `RUST_LOG=info`, the scan logs a progress line every 1000 files (files/s and ETA)
+- **Parallel probing:** Up to 8 workers, half the available cores by default
+
+**Deletion protection.** Deletions are only applied when the walk finished without directory errors
+and found at least one audio file. If the music directory is temporarily unavailable (for example an
+unmounted NAS) or appears empty, the index is kept instead of dropping every track. To clear the index
+after intentionally deleting all music, stop the server and delete `./data/database.db`.
+
+**Skipped entries.** Unreadable subdirectories, broken symlinks, and paths that are not valid UTF-8
+are skipped with a warning. The first 10 warnings per error class are logged at `warn`, further ones
+at `debug`; the scan still completes. Symlinked directories are followed, but cycles are detected
+and skipped.
 
 ### Rescanning Library
 
