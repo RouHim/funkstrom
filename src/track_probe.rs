@@ -37,6 +37,14 @@ impl TrackProbe {
         }
     }
 
+    #[cfg(test)]
+    pub fn with_ffprobe(ffprobe_path: impl Into<String>) -> Self {
+        Self {
+            ffprobe_path: ffprobe_path.into(),
+            warnings: WarningCounters::default(),
+        }
+    }
+
     pub fn probe(&self, path: &Path) -> Result<TrackRecord, Box<dyn Error + Send + Sync>> {
         let file_path = path
             .to_str()

@@ -57,6 +57,15 @@ impl LibraryScanner {
         }
     }
 
+    #[cfg(test)]
+    pub fn with_probe(music_directory: PathBuf, db: LibraryDatabase, probe: TrackProbe) -> Self {
+        Self {
+            music_directory,
+            db,
+            probe,
+        }
+    }
+
     fn empty_scan_result() -> ScanResult {
         ScanResult {
             added: 0,
@@ -608,6 +617,44 @@ mod tests {
 
         assert_eq!(result.deleted, 0);
         assert_eq!(db.track_count().unwrap(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn given_unreadable_subdirectory_when_incremental_scan_then_skips_deletion() {
+        use std::os::unix::fs::PermissionsExt;
+
+        if running_as_root() {
+            return;
+        }
+
+        let (db, _temp_db) = create_test_db();
+        let temp_dir = TempDir::new().unwrap();
+        let blocked = temp_dir.path().join("blocked");
+        fs::create_dir(&blocked).unwrap();
+        create_test_audio_file(&blocked, "hidden.mp3");
+        create_test_audio_file(temp_dir.path(), "visible.mp3");
+
+        let scanner = LibraryScanner::new(temp_dir.path().to_path_buf(), db.clone());
+        scanner.full_scan().unwrap();
+
+        fs::set_permissions(&blocked, fs::Permissions::from_mode(0o000)).unwrap();
+        let result = scanner.incremental_scan().unwrap();
+        fs::set_permissions(&blocked, fs::Permissions::from_mode(0o755)).unwrap();
+
+        assert_eq!(result.deleted, 0);
+        assert_eq!(db.track_count().unwrap(), 2);
+    }
+
+    #[cfg(unix)]
+    fn running_as_root() -> bool {
+        std::process::Command::new("id")
+            .arg("-u")
+            .output()
+            .ok()
+            .and_then(|output| String::from_utf8(output.stdout).ok())
+            .map(|uid| uid.trim() == "0")
+            .unwrap_or(false)
     }
 
     #[test]

@@ -36,6 +36,7 @@ struct WalkState {
     outcome: WalkOutcome,
     directory_error_warnings: usize,
     entry_error_warnings: usize,
+    cycle_warnings: usize,
     /// Canonical directories on the current recursion stack: stops symlink cycles.
     ancestors: HashSet<PathBuf>,
 }
@@ -57,7 +58,12 @@ fn walk(
     };
 
     if state.ancestors.contains(&canonical) {
-        warn!("Skipping symlink cycle at {:?}", dir);
+        if state.cycle_warnings < MAX_LOGGED_WARNINGS {
+            warn!("Skipping symlink cycle at {:?}", dir);
+            state.cycle_warnings += 1;
+        } else {
+            debug!("Skipping symlink cycle at {:?}", dir);
+        }
         return Ok(());
     }
 

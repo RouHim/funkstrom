@@ -614,21 +614,33 @@ mod tests {
         );
     }
 
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
     async fn given_blocking_scan_when_running_then_async_runtime_keeps_ticking() {
+        use crate::track_probe::TrackProbe;
         use std::fs::File;
+        use std::os::unix::fs::PermissionsExt;
         use std::sync::atomic::{AtomicUsize, Ordering};
         use tempfile::{NamedTempFile, TempDir};
 
         let library_dir = TempDir::new().unwrap();
-        for index in 0..40 {
+        for index in 0..20 {
             File::create(library_dir.path().join(format!("track-{}.mp3", index))).unwrap();
         }
+
+        // Deterministic probe cost so the scan cannot finish between heartbeats.
+        let fake_ffprobe = library_dir.path().join("fake-ffprobe");
+        std::fs::write(&fake_ffprobe, "#!/bin/sh\nexec sleep 0.05\n").unwrap();
+        std::fs::set_permissions(&fake_ffprobe, std::fs::Permissions::from_mode(0o755)).unwrap();
 
         let database_file = NamedTempFile::new().unwrap();
         let db = LibraryDatabase::new(database_file.path().to_str().unwrap()).unwrap();
         db.initialize_schema().unwrap();
-        let scanner = LibraryScanner::new(library_dir.path().to_path_buf(), db);
+        let scanner = LibraryScanner::with_probe(
+            library_dir.path().to_path_buf(),
+            db,
+            TrackProbe::with_ffprobe(fake_ffprobe.to_str().unwrap()),
+        );
 
         let ticks = Arc::new(AtomicUsize::new(0));
         let heartbeat = {
@@ -645,7 +657,7 @@ mod tests {
         let result = run_incremental_scan(scanner).await.unwrap();
         heartbeat.abort();
 
-        assert_eq!(result.added, 40);
+        assert_eq!(result.added, 20);
         assert!(
             ticks.load(Ordering::Relaxed) >= 3,
             "async runtime must keep ticking while the blocking scan runs"
