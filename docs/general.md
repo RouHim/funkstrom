@@ -116,9 +116,10 @@ This creates a shared listening experience, just like tuning into a real radio s
 ### First Run
 
 The first time you start Funkstrom, it will scan your entire music library. This can take a few minutes for large collections:
-- 1,000 tracks: ~30 seconds
-- 10,000 tracks: ~5 minutes
-- 50,000 tracks: ~20-30 minutes
+- 1,000 tracks: ~20 seconds
+- 10,000 tracks: ~3 minutes
+- 50,000 tracks: ~15 minutes
+- 100,000 tracks: ~30 minutes
 
 After the first scan, starting up is much faster (just seconds) because it only checks for changes.
 

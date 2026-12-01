@@ -1027,11 +1027,14 @@ Yes! The audio processor supports HTTP/HTTPS URLs:
 
 ### Why is my first startup so slow?
 
-The initial library scan reads metadata from every audio file, which takes time. For reference:
+The initial library scan reads metadata from every audio file, which takes time. Reference values from an
+8-core machine with the default 4 probe workers (synthetic library, warm page cache; spinning disks and
+network mounts are slower):
 
-- 1,000 tracks: ~30 seconds
-- 10,000 tracks: ~5 minutes
-- 50,000 tracks: ~20-30 minutes
+- 1,000 tracks: ~20 seconds
+- 10,000 tracks: ~3 minutes
+- 50,000 tracks: ~15 minutes
+- 100,000 tracks: ~30 minutes
 
 Subsequent startups use incremental scanning and are much faster (seconds).
 
