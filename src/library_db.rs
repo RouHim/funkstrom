@@ -4,7 +4,13 @@ use r2d2_sqlite::SqliteConnectionManager;
 use rusqlite::{params, OptionalExtension, Result as SqliteResult};
 use std::error::Error;
 
-type TrackKey = (i64, String, i64);
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FileStat {
+    pub modified: i64,
+    pub size: i64,
+}
+
+type TrackKey = (String, FileStat);
 
 #[derive(Debug, Clone)]
 pub struct TrackRecord {
@@ -27,7 +33,22 @@ pub struct LibraryDatabase {
 
 impl LibraryDatabase {
     pub fn new(db_path: &str) -> Result<Self, Box<dyn Error + Send + Sync>> {
-        let manager = SqliteConnectionManager::file(db_path);
+        // WAL is a persistent database property. Set it before the pool creates
+        // any connection; switching it per connection races with pool creation
+        // and leaves already-open connections in rollback mode.
+        {
+            let connection = rusqlite::Connection::open(db_path)?;
+            connection.busy_timeout(std::time::Duration::from_secs(5))?;
+            connection.pragma_update(None, "journal_mode", "WAL")?;
+        }
+
+        let manager = SqliteConnectionManager::file(db_path).with_init(|connection| {
+            connection.busy_timeout(std::time::Duration::from_secs(5))?;
+            connection.pragma_update(None, "synchronous", "NORMAL")?;
+            connection.pragma_update(None, "foreign_keys", true)?;
+            connection.pragma_update(None, "temp_store", "MEMORY")?;
+            Ok(())
+        });
         let pool = Pool::builder().max_size(5).build(manager)?;
 
         info!("Database initialized at: {}", db_path);
@@ -37,12 +58,6 @@ impl LibraryDatabase {
 
     pub fn initialize_schema(&self) -> Result<(), Box<dyn Error + Send + Sync>> {
         let mut conn = self.pool.get()?;
-
-        conn.pragma_update(None, "journal_mode", "WAL")?;
-        conn.pragma_update(None, "synchronous", "NORMAL")?;
-        conn.pragma_update(None, "foreign_keys", true)?;
-        conn.pragma_update(None, "temp_store", "MEMORY")?;
-
         let tx = conn.transaction()?;
 
         tx.execute(
@@ -62,10 +77,9 @@ impl LibraryDatabase {
             [],
         )?;
 
-        tx.execute(
-            "CREATE INDEX IF NOT EXISTS idx_tracks_file_path ON tracks(file_path)",
-            [],
-        )?;
+        // `file_path` is UNIQUE, which already creates an index. Drop the older
+        // duplicate index so batch inserts do not maintain it twice.
+        tx.execute("DROP INDEX IF EXISTS idx_tracks_file_path", [])?;
 
         tx.execute(
             "CREATE INDEX IF NOT EXISTS idx_tracks_artist ON tracks(artist)",
@@ -246,10 +260,18 @@ impl LibraryDatabase {
     pub fn get_track_keys(&self) -> Result<Vec<TrackKey>, Box<dyn Error + Send + Sync>> {
         let conn = self.pool.get()?;
 
-        let mut stmt = conn.prepare("SELECT id, file_path, last_modified FROM tracks")?;
+        let mut stmt = conn.prepare("SELECT file_path, last_modified, file_size FROM tracks")?;
 
         let keys = stmt
-            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+            .query_map([], |row| {
+                Ok((
+                    row.get(0)?,
+                    FileStat {
+                        modified: row.get(1)?,
+                        size: row.get(2)?,
+                    },
+                ))
+            })?
             .collect::<SqliteResult<Vec<_>>>()?;
 
         Ok(keys)
@@ -436,10 +458,51 @@ mod tests {
         let keys = db.get_track_keys().unwrap();
 
         assert_eq!(keys.len(), 2);
-        assert_eq!(keys[0].1, "/music/song1.mp3");
-        assert_eq!(keys[0].2, 1234567890);
-        assert_eq!(keys[1].1, "/music/song2.mp3");
-        assert_eq!(keys[1].2, 1234567890);
+        assert_eq!(keys[0].0, "/music/song1.mp3");
+        assert_eq!(keys[0].1.modified, 1234567890);
+        assert_eq!(keys[0].1.size, 3_000_000);
+        assert_eq!(keys[1].0, "/music/song2.mp3");
+        assert_eq!(keys[1].1.modified, 1234567890);
+        assert_eq!(keys[1].1.size, 3_000_000);
+    }
+
+    #[test]
+    fn given_initialized_schema_when_inspecting_indexes_then_duplicate_file_path_index_is_absent() {
+        let (db, _temp) = create_test_db();
+        let conn = db.pool.get().unwrap();
+
+        let count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'idx_tracks_file_path'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+
+        assert_eq!(count, 0);
+    }
+
+    #[test]
+    fn given_pooled_connections_when_querying_pragmas_then_each_connection_uses_scan_settings() {
+        let (db, _temp) = create_test_db();
+        let first = db.pool.get().unwrap();
+        let second = db.pool.get().unwrap();
+
+        for connection in [&first, &second] {
+            let synchronous: i64 = connection
+                .query_row("PRAGMA synchronous", [], |row| row.get(0))
+                .unwrap();
+            let busy_timeout: i64 = connection
+                .query_row("PRAGMA busy_timeout", [], |row| row.get(0))
+                .unwrap();
+            let journal_mode: String = connection
+                .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+                .unwrap();
+
+            assert_eq!(synchronous, 1, "synchronous must be NORMAL");
+            assert_eq!(busy_timeout, 5000);
+            assert_eq!(journal_mode, "wal");
+        }
     }
 
     #[test]
