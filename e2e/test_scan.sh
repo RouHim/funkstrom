@@ -20,7 +20,6 @@ LIBRARY="$WORK_DIR/library"
 BACKUP="$WORK_DIR/backup"
 CONFIG="$WORK_DIR/config.toml"
 LOG="$WORK_DIR/server.log"
-BIN="$ROOT/target/debug/funkstrom"
 PID=""
 
 cleanup() {
@@ -64,7 +63,12 @@ start_server() {
     return 1
 }
 
-if [ ! -x "$BIN" ]; then
+if [ -x "$ROOT/target/debug/funkstrom" ]; then
+    BIN="$ROOT/target/debug/funkstrom"
+elif [ -x "$ROOT/target/release/funkstrom" ]; then
+    BIN="$ROOT/target/release/funkstrom"
+else
+    BIN="$ROOT/target/debug/funkstrom"
     ( cd "$ROOT" && cargo build --quiet ) || exit 1
 fi
 

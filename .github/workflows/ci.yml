@@ -100,6 +100,9 @@ jobs:
       - name: Run E2E tests
         run: ./e2e/test.sh
 
+      - name: Run library scan E2E tests
+        run: ./e2e/test_scan.sh
+
       - name: Stop server
         if: always()
         run: |
