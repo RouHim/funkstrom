@@ -10,6 +10,7 @@ mod hearthis_client;
 mod icy;
 mod library_db;
 mod library_scanner;
+mod library_walker;
 mod listener_session;
 mod listeners;
 mod log_text;
@@ -19,6 +20,7 @@ mod playback_director;
 mod schedule_engine;
 mod server_icecast;
 mod server_swagger;
+mod track_probe;
 
 use audio_processor::FFmpegProcessor;
 use audio_reader::AudioReader;
@@ -29,7 +31,7 @@ use crossbeam_channel::{unbounded, Receiver};
 use fanout_buffer::{FanoutBuffer, SharedFanoutBuffer};
 use format::Format;
 use library_db::LibraryDatabase;
-use library_scanner::LibraryScanner;
+use library_scanner::{LibraryScanner, ScanResult};
 use listeners::Listeners;
 use playback_director::{PlaybackDirector, TimelineSnapshot};
 use schedule_engine::{PlaylistCommand, ScheduleEngine};
@@ -390,7 +392,7 @@ fn start_nightly_rescan(scanner: LibraryScanner) -> JoinHandle<()> {
             tokio::time::sleep(duration).await;
 
             log::info!("Performing nightly library scan...");
-            match scanner.incremental_scan() {
+            match run_incremental_scan(scanner.clone()).await {
                 Ok(result) => {
                     if result.added > 0 || result.updated > 0 || result.deleted > 0 {
                         log::info!(
@@ -407,6 +409,16 @@ fn start_nightly_rescan(scanner: LibraryScanner) -> JoinHandle<()> {
             }
         }
     })
+}
+
+/// Run the blocking scan on the blocking pool so the async runtime (HTTP,
+/// timeline ticks, scheduler) keeps running during a multi-hour scan.
+async fn run_incremental_scan(scanner: LibraryScanner) -> Result<ScanResult, String> {
+    match tokio::task::spawn_blocking(move || scanner.incremental_scan()).await {
+        Ok(Ok(result)) => Ok(result),
+        Ok(Err(error)) => Err(error.to_string()),
+        Err(error) => Err(format!("library scan task failed: {}", error)),
+    }
 }
 
 fn calculate_next_scan_duration(
@@ -598,6 +610,44 @@ mod tests {
             duration <= std::time::Duration::from_secs(5 * 3600),
             "late evening should be only a few hours from the next 3AM, got {:?}",
             duration
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn given_blocking_scan_when_running_then_async_runtime_keeps_ticking() {
+        use std::fs::File;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tempfile::{NamedTempFile, TempDir};
+
+        let library_dir = TempDir::new().unwrap();
+        for index in 0..40 {
+            File::create(library_dir.path().join(format!("track-{}.mp3", index))).unwrap();
+        }
+
+        let database_file = NamedTempFile::new().unwrap();
+        let db = LibraryDatabase::new(database_file.path().to_str().unwrap()).unwrap();
+        db.initialize_schema().unwrap();
+        let scanner = LibraryScanner::new(library_dir.path().to_path_buf(), db);
+
+        let ticks = Arc::new(AtomicUsize::new(0));
+        let heartbeat = {
+            let ticks = Arc::clone(&ticks);
+            tokio::spawn(async move {
+                let mut interval = tokio::time::interval(std::time::Duration::from_millis(10));
+                loop {
+                    interval.tick().await;
+                    ticks.fetch_add(1, Ordering::Relaxed);
+                }
+            })
+        };
+
+        let result = run_incremental_scan(scanner).await.unwrap();
+        heartbeat.abort();
+
+        assert_eq!(result.added, 40);
+        assert!(
+            ticks.load(Ordering::Relaxed) >= 3,
+            "async runtime must keep ticking while the blocking scan runs"
         );
     }
 }

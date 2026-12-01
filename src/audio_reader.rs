@@ -31,13 +31,13 @@ impl AudioReader {
         shuffle: bool,
         db: LibraryDatabase,
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
-        let tracks = db.get_all_tracks()?;
+        let track_count = db.track_count()?;
 
-        if tracks.is_empty() {
+        if track_count == 0 {
             return Err("No tracks found in library database".into());
         }
 
-        info!("Loaded {} tracks from database", tracks.len());
+        info!("Loaded {} tracks from database", track_count);
 
         let shuffle_seed = SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)

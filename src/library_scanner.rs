@@ -1,12 +1,18 @@
 use crate::library_db::{LibraryDatabase, TrackRecord};
-use audiotags::Tag;
+use crate::library_walker::{collect_audio_files, WalkOutcome};
+use crate::track_probe::TrackProbe;
 use log::{debug, info, warn};
 use std::collections::HashMap;
 use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+const SCAN_BATCH_SIZE: usize = 1000;
+const SCAN_PROGRESS_INTERVAL: usize = 1000;
+const MAX_SCAN_WORKERS: usize = 8;
+const MAX_LOGGED_FILE_ERRORS: usize = 10;
 
 #[derive(Debug)]
 pub struct ScanResult {
@@ -17,41 +23,11 @@ pub struct ScanResult {
     pub errors: Vec<String>,
 }
 
+#[derive(Clone)]
 pub struct LibraryScanner {
     music_directory: PathBuf,
     db: LibraryDatabase,
-}
-
-/// Resolve the `ffprobe` binary: explicit override, then the container location, then `PATH`.
-///
-/// `ffprobe` is a separate binary from `ffmpeg` and is deliberately not derived
-/// from `ffmpeg_path`, so containers and native installs resolve independently.
-fn resolve_ffprobe_path() -> String {
-    if let Ok(configured) = std::env::var("FFPROBE_PATH") {
-        let configured = configured.trim().to_string();
-        if !configured.is_empty() {
-            return configured;
-        }
-    }
-
-    let container_ffprobe = "/ffprobe";
-    if Path::new(container_ffprobe).exists() {
-        return container_ffprobe.to_string();
-    }
-
-    "ffprobe".to_string()
-}
-
-/// Convert `ffprobe -show_entries format=duration` output into whole seconds.
-///
-/// Returns `None` for anything ffprobe could not measure, so callers can apply
-/// the single documented playback fallback instead of persisting a fake duration.
-fn parse_ffprobe_duration(stdout: &str) -> Option<i64> {
-    let duration_f64 = stdout.trim().parse::<f64>().ok()?;
-    if !duration_f64.is_finite() || duration_f64 <= 0.0 {
-        return None;
-    }
-    Some((duration_f64 + 0.5) as i64)
+    probe: TrackProbe,
 }
 
 impl LibraryScanner {
@@ -59,6 +35,7 @@ impl LibraryScanner {
         Self {
             music_directory,
             db,
+            probe: TrackProbe::new(),
         }
     }
 
@@ -76,50 +53,44 @@ impl LibraryScanner {
         info!("Starting full library scan in: {:?}", self.music_directory);
 
         let mut result = Self::empty_scan_result();
+        let walk = collect_audio_files(&self.music_directory)?;
+        let total = walk.files.len();
+        info!("Found {} audio files", total);
+        result.errors.extend(walk.errors);
 
-        let mut files = Vec::new();
-        self.scan_directory_recursive(&self.music_directory, &mut files)?;
+        let started = Instant::now();
+        let mut processed = 0usize;
+        let mut logged_errors = 0usize;
+        let mut batch = Vec::with_capacity(SCAN_BATCH_SIZE);
 
-        info!("Found {} audio files", files.len());
-
-        let mut tracks = Vec::new();
-
-        for file_path in files {
-            match self.process_file(&file_path) {
-                Ok(track) => {
-                    tracks.push(track);
-                }
-                Err(e) => {
-                    warn!("Failed to process file {:?}: {}", file_path, e);
-                    result.errors.push(format!("{:?}: {}", file_path, e));
-                }
-            }
+        if total > 0 {
+            info!(
+                "Scanning {} files with {} workers",
+                total,
+                scan_worker_count(total)
+            );
         }
 
-        match self.db.insert_tracks_batch(&tracks) {
-            Ok(_) => {
-                result.added = tracks.len();
-                info!("Inserted {} tracks in batch", tracks.len());
-            }
-            Err(e) => {
-                warn!(
-                    "Batch insert failed: {}, falling back to individual inserts",
-                    e
-                );
-                for track in tracks {
-                    match self.db.insert_track(&track) {
-                        Ok(_) => {
-                            debug!("Added track: {}", track.file_path);
-                            result.added += 1;
-                        }
-                        Err(e) => {
-                            warn!("Failed to insert track {}: {}", track.file_path, e);
-                            result.errors.push(format!("{}: {}", track.file_path, e));
-                        }
+        self.probe_files_parallel(&walk.files, |path, probe_result| {
+            processed += 1;
+            match probe_result {
+                Ok(track) => {
+                    batch.push(track);
+                    if batch.len() >= SCAN_BATCH_SIZE {
+                        self.commit_added_batch(&mut batch, &mut result);
                     }
                 }
+                Err(error) => {
+                    log_file_error(&mut logged_errors, path, &error);
+                    result.errors.push(format!("{:?}: {}", path, error));
+                }
             }
-        }
+
+            if processed.is_multiple_of(SCAN_PROGRESS_INTERVAL) {
+                log_scan_progress(processed, total, started);
+            }
+        });
+        self.commit_added_batch(&mut batch, &mut result);
 
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)?
@@ -144,134 +115,117 @@ impl LibraryScanner {
         let track_keys = self.db.get_track_keys()?;
         let mut existing_map: HashMap<String, (i64, i64)> = track_keys
             .into_iter()
-            .map(|(id, file_path, last_modified)| (file_path, (last_modified, id)))
+            .map(|(_id, file_path, last_modified, file_size)| {
+                (file_path, (last_modified, file_size))
+            })
             .collect();
 
-        let mut files = Vec::new();
-        self.scan_directory_recursive(&self.music_directory, &mut files)?;
+        let WalkOutcome {
+            files,
+            errors,
+            had_directory_errors,
+        } = collect_audio_files(&self.music_directory)?;
+        result.errors.extend(errors);
+        let found_audio_files = !files.is_empty();
+        let mut logged_errors = 0usize;
 
-        let mut tracks_to_add = Vec::new();
-        let mut tracks_to_update = Vec::new();
+        let mut new_files = Vec::new();
+        let mut changed_files = Vec::new();
 
         for file_path in files {
-            let file_path_str = file_path.to_string_lossy().to_string();
+            let Some(file_path_str) = file_path.to_str() else {
+                log_file_error(&mut logged_errors, &file_path, &"skipping non-UTF8 path");
+                result
+                    .errors
+                    .push(format!("{:?}: skipping non-UTF8 path", file_path));
+                continue;
+            };
 
-            match self.get_file_mtime(&file_path) {
-                Ok(current_mtime) => {
-                    if let Some((db_mtime, _)) = existing_map.remove(&file_path_str) {
-                        if current_mtime != db_mtime {
-                            match self.process_file(&file_path) {
-                                Ok(track) => {
-                                    tracks_to_update.push(track);
-                                }
-                                Err(e) => {
-                                    warn!("Failed to process file {:?}: {}", file_path, e);
-                                    result.errors.push(format!("{:?}: {}", file_path, e));
-                                }
-                            }
+            match file_metadata(&file_path) {
+                Ok((current_mtime, current_size)) => {
+                    if let Some((db_mtime, db_size)) = existing_map.remove(file_path_str) {
+                        if current_mtime != db_mtime || current_size != db_size {
+                            changed_files.push(file_path);
                         } else {
                             result.unchanged += 1;
                         }
                     } else {
-                        match self.process_file(&file_path) {
-                            Ok(track) => {
-                                tracks_to_add.push(track);
-                            }
-                            Err(e) => {
-                                warn!("Failed to process file {:?}: {}", file_path, e);
-                                result.errors.push(format!("{:?}: {}", file_path, e));
-                            }
-                        }
+                        new_files.push(file_path);
                     }
                 }
-                Err(e) => {
-                    warn!("Failed to get mtime for {:?}: {}", file_path, e);
-                    result.errors.push(format!("{:?}: {}", file_path, e));
+                Err(error) => {
+                    log_file_error(&mut logged_errors, &file_path, &error);
+                    result.errors.push(format!("{:?}: {}", file_path, error));
                 }
             }
         }
 
-        if !tracks_to_add.is_empty() {
-            match self.db.insert_tracks_batch(&tracks_to_add) {
-                Ok(_) => {
-                    result.added = tracks_to_add.len();
-                    info!("Added {} tracks in batch", tracks_to_add.len());
-                }
-                Err(e) => {
-                    warn!(
-                        "Batch insert failed: {}, falling back to individual inserts",
-                        e
-                    );
-                    for track in tracks_to_add {
-                        match self.db.insert_track(&track) {
-                            Ok(_) => {
-                                debug!("Added new track: {}", track.file_path);
-                                result.added += 1;
-                            }
-                            Err(e) => {
-                                warn!("Failed to insert track {}: {}", track.file_path, e);
-                                result.errors.push(format!("{}: {}", track.file_path, e));
-                            }
-                        }
-                    }
-                }
-            }
+        let started = Instant::now();
+        let total = new_files.len() + changed_files.len();
+        let mut processed = 0usize;
+
+        if total > 0 {
+            info!(
+                "Scanning {} changed files with {} workers",
+                total,
+                scan_worker_count(total)
+            );
         }
 
-        if !tracks_to_update.is_empty() {
-            match self.db.update_tracks_batch(&tracks_to_update) {
-                Ok(_) => {
-                    result.updated = tracks_to_update.len();
-                    info!("Updated {} tracks in batch", tracks_to_update.len());
-                }
-                Err(e) => {
-                    warn!(
-                        "Batch update failed: {}, falling back to individual updates",
-                        e
-                    );
-                    for track in tracks_to_update {
-                        match self.db.update_track(&track) {
-                            Ok(_) => {
-                                debug!("Updated track: {}", track.file_path);
-                                result.updated += 1;
-                            }
-                            Err(e) => {
-                                warn!("Failed to update track {}: {}", track.file_path, e);
-                                result.errors.push(format!("{}: {}", track.file_path, e));
-                            }
-                        }
+        let mut add_batch = Vec::with_capacity(SCAN_BATCH_SIZE);
+        self.probe_files_parallel(&new_files, |path, probe_result| {
+            processed += 1;
+            match probe_result {
+                Ok(track) => {
+                    add_batch.push(track);
+                    if add_batch.len() >= SCAN_BATCH_SIZE {
+                        self.commit_added_batch(&mut add_batch, &mut result);
                     }
                 }
-            }
-        }
-
-        let deleted_paths: Vec<String> = existing_map.into_keys().collect();
-
-        if !deleted_paths.is_empty() {
-            match self.db.delete_tracks_batch(&deleted_paths) {
-                Ok(_) => {
-                    result.deleted = deleted_paths.len();
-                    info!("Deleted {} tracks in batch", deleted_paths.len());
+                Err(error) => {
+                    log_file_error(&mut logged_errors, path, &error);
+                    result.errors.push(format!("{:?}: {}", path, error));
                 }
-                Err(e) => {
-                    warn!(
-                        "Batch delete failed: {}, falling back to individual deletes",
-                        e
-                    );
-                    for deleted_path in deleted_paths {
-                        match self.db.delete_track(&deleted_path) {
-                            Ok(_) => {
-                                debug!("Deleted track: {}", deleted_path);
-                                result.deleted += 1;
-                            }
-                            Err(e) => {
-                                warn!("Failed to delete track {}: {}", deleted_path, e);
-                                result.errors.push(format!("{}: {}", deleted_path, e));
-                            }
-                        }
+            }
+
+            if processed.is_multiple_of(SCAN_PROGRESS_INTERVAL) {
+                log_scan_progress(processed, total, started);
+            }
+        });
+        self.commit_added_batch(&mut add_batch, &mut result);
+
+        let mut update_batch = Vec::with_capacity(SCAN_BATCH_SIZE);
+        self.probe_files_parallel(&changed_files, |path, probe_result| {
+            processed += 1;
+            match probe_result {
+                Ok(track) => {
+                    update_batch.push(track);
+                    if update_batch.len() >= SCAN_BATCH_SIZE {
+                        self.commit_updated_batch(&mut update_batch, &mut result);
                     }
                 }
+                Err(error) => {
+                    log_file_error(&mut logged_errors, path, &error);
+                    result.errors.push(format!("{:?}: {}", path, error));
+                }
             }
+
+            if processed.is_multiple_of(SCAN_PROGRESS_INTERVAL) {
+                log_scan_progress(processed, total, started);
+            }
+        });
+        self.commit_updated_batch(&mut update_batch, &mut result);
+
+        if had_directory_errors || !found_audio_files {
+            if !existing_map.is_empty() {
+                warn!(
+                    "Skipping deletion of {} tracks: directory walk was incomplete or found no audio files",
+                    existing_map.len()
+                );
+            }
+        } else {
+            let deleted_paths: Vec<String> = existing_map.into_keys().collect();
+            self.commit_deleted_paths(deleted_paths, &mut result);
         }
 
         let now = SystemTime::now()
@@ -292,141 +246,169 @@ impl LibraryScanner {
         Ok(result)
     }
 
-    fn scan_directory_recursive(
-        &self,
-        dir: &Path,
-        files: &mut Vec<PathBuf>,
-    ) -> Result<(), Box<dyn Error + Send + Sync>> {
-        let entries = fs::read_dir(dir)?;
-
-        for entry in entries {
-            let entry = entry?;
-            let path = entry.path();
-
-            if path.is_dir() {
-                self.scan_directory_recursive(&path, files)?;
-            } else if self.is_audio_file(&path) {
-                files.push(path);
-            }
+    fn probe_files_parallel<F>(&self, files: &[PathBuf], mut on_result: F)
+    where
+        F: FnMut(&Path, Result<TrackRecord, Box<dyn Error + Send + Sync>>),
+    {
+        if files.is_empty() {
+            return;
         }
 
-        Ok(())
+        let worker_count = scan_worker_count(files.len());
+        let next = AtomicUsize::new(0);
+        let (sender, receiver) = crossbeam_channel::unbounded();
+
+        std::thread::scope(|scope| {
+            for _ in 0..worker_count {
+                let sender = sender.clone();
+                let next = &next;
+                scope.spawn(move || loop {
+                    let index = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(path) = files.get(index) else {
+                        break;
+                    };
+                    let probe_result = self.probe.probe(path);
+                    if sender.send((index, probe_result)).is_err() {
+                        break;
+                    }
+                });
+            }
+            drop(sender);
+
+            while let Ok((index, probe_result)) = receiver.recv() {
+                on_result(&files[index], probe_result);
+            }
+        });
     }
 
-    fn is_audio_file(&self, path: &Path) -> bool {
-        if let Some(extension) = path.extension() {
-            if let Some(ext_str) = extension.to_str() {
-                matches!(
-                    ext_str.to_lowercase().as_str(),
-                    "mp3" | "wav" | "flac" | "ogg" | "aac" | "m4a" | "opus" | "wma"
-                )
-            } else {
-                false
-            }
-        } else {
-            false
+    fn commit_added_batch(&self, batch: &mut Vec<TrackRecord>, result: &mut ScanResult) {
+        if batch.is_empty() {
+            return;
         }
-    }
 
-    fn process_file(&self, path: &Path) -> Result<TrackRecord, Box<dyn Error + Send + Sync>> {
-        let file_path = path.to_string_lossy().to_string();
-        let metadata = fs::metadata(path)?;
-        let file_size = metadata.len() as i64;
-        let last_modified = metadata.modified()?.duration_since(UNIX_EPOCH)?.as_secs() as i64;
-
-        let extension = path
-            .extension()
-            .and_then(|e| e.to_str())
-            .unwrap_or("")
-            .to_lowercase();
-
-        let fallback_title = path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("Unknown")
-            .to_string();
-        let (title, artist, album) = match Tag::new().read_from_path(path) {
-            Ok(tag) => {
-                let title = tag.title().map(|s| s.to_string()).unwrap_or(fallback_title);
-                let artist = tag
-                    .artist()
-                    .map(|s| s.to_string())
-                    .unwrap_or_else(|| "Unknown Artist".to_string());
-                let album = tag
-                    .album()
-                    .map(|a| a.title.to_string())
-                    .unwrap_or_else(|| "Unknown Album".to_string());
-                (title, artist, album)
+        match self.db.insert_tracks_batch(batch) {
+            Ok(()) => {
+                result.added += batch.len();
+                info!("Inserted {} tracks in batch", batch.len());
             }
-            Err(e) => {
-                debug!("Failed to read tags from {:?}: {}", path, e);
-                (
-                    fallback_title,
-                    "Unknown Artist".to_string(),
-                    "Unknown Album".to_string(),
-                )
-            }
-        };
-
-        let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs() as i64;
-        let duration = self.extract_duration_seconds(path);
-
-        Ok(TrackRecord {
-            file_path,
-            title,
-            artist,
-            album,
-            duration_seconds: duration,
-            file_size,
-            last_modified,
-            file_extension: extension,
-            created_at: now,
-            updated_at: now,
-        })
-    }
-
-    fn extract_duration_seconds(&self, path: &Path) -> Option<i64> {
-        let path_str = path.to_string_lossy().to_string();
-
-        match Command::new(resolve_ffprobe_path())
-            .arg("-v")
-            .arg("error")
-            .arg("-show_entries")
-            .arg("format=duration")
-            .arg("-of")
-            .arg("default=noprint_wrappers=1:nokey=1")
-            .arg(&path_str)
-            .output()
-        {
-            Ok(output) => {
-                if output.status.success() {
-                    let stdout = String::from_utf8(output.stdout).ok()?;
-                    let duration = parse_ffprobe_duration(&stdout);
-                    debug!("Extracted duration {:?} seconds from {:?}", duration, path);
-                    duration
-                } else {
-                    warn!(
-                        "ffprobe failed with status: {} for {:?} - duration unknown",
-                        output.status, path
-                    );
-                    None
+            Err(error) => {
+                warn!(
+                    "Batch insert failed: {}, falling back to individual inserts",
+                    error
+                );
+                for track in batch.drain(..) {
+                    match self.db.insert_track(&track) {
+                        Ok(_) => result.added += 1,
+                        Err(error) => {
+                            warn!("Failed to insert track {}: {}", track.file_path, error);
+                            result
+                                .errors
+                                .push(format!("{}: {}", track.file_path, error));
+                        }
+                    }
                 }
             }
-            Err(e) => {
+        }
+    }
+
+    fn commit_updated_batch(&self, batch: &mut Vec<TrackRecord>, result: &mut ScanResult) {
+        if batch.is_empty() {
+            return;
+        }
+
+        match self.db.update_tracks_batch(batch) {
+            Ok(()) => {
+                result.updated += batch.len();
+                info!("Updated {} tracks in batch", batch.len());
+            }
+            Err(error) => {
                 warn!(
-                    "Failed to spawn ffprobe process: {} for {:?} - duration unknown, is ffprobe installed?",
-                    e, path
+                    "Batch update failed: {}, falling back to individual updates",
+                    error
                 );
-                None
+                for track in batch.drain(..) {
+                    match self.db.update_track(&track) {
+                        Ok(_) => result.updated += 1,
+                        Err(error) => {
+                            warn!("Failed to update track {}: {}", track.file_path, error);
+                            result
+                                .errors
+                                .push(format!("{}: {}", track.file_path, error));
+                        }
+                    }
+                }
             }
         }
     }
 
-    fn get_file_mtime(&self, path: &Path) -> Result<i64, Box<dyn Error + Send + Sync>> {
-        let metadata = fs::metadata(path)?;
-        let mtime = metadata.modified()?.duration_since(UNIX_EPOCH)?.as_secs() as i64;
-        Ok(mtime)
+    fn commit_deleted_paths(&self, paths: Vec<String>, result: &mut ScanResult) {
+        for chunk in paths.chunks(SCAN_BATCH_SIZE) {
+            match self.db.delete_tracks_batch(chunk) {
+                Ok(()) => {
+                    result.deleted += chunk.len();
+                    info!("Deleted {} tracks in batch", chunk.len());
+                }
+                Err(error) => {
+                    warn!(
+                        "Batch delete failed: {}, falling back to individual deletes",
+                        error
+                    );
+                    for path in chunk {
+                        match self.db.delete_track(path) {
+                            Ok(_) => result.deleted += 1,
+                            Err(error) => {
+                                warn!("Failed to delete track {}: {}", path, error);
+                                result.errors.push(format!("{}: {}", path, error));
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
+}
+
+fn file_metadata(path: &Path) -> Result<(i64, i64), Box<dyn Error + Send + Sync>> {
+    let metadata = fs::metadata(path)?;
+    let mtime = metadata.modified()?.duration_since(UNIX_EPOCH)?.as_secs() as i64;
+    Ok((mtime, metadata.len() as i64))
+}
+
+fn scan_worker_count(file_count: usize) -> usize {
+    let available = std::thread::available_parallelism()
+        .map(|parallelism| parallelism.get())
+        .unwrap_or(1);
+    let workers = (available / 2).clamp(1, MAX_SCAN_WORKERS);
+    workers.min(file_count.max(1))
+}
+
+fn log_scan_progress(processed: usize, total: usize, started: Instant) {
+    let elapsed_seconds = started.elapsed().as_secs_f64().max(0.001);
+    let files_per_second = processed as f64 / elapsed_seconds;
+    let remaining = total.saturating_sub(processed);
+    let eta_seconds = if files_per_second > 0.0 {
+        remaining as f64 / files_per_second
+    } else {
+        0.0
+    };
+
+    info!(
+        "Scan progress: {}/{} ({:.0}%), {:.1} files/s, ETA {:.0}s",
+        processed,
+        total,
+        100.0 * processed as f64 / total.max(1) as f64,
+        files_per_second,
+        eta_seconds
+    );
+}
+
+fn log_file_error(logged_errors: &mut usize, path: &Path, error: &dyn std::fmt::Display) {
+    if *logged_errors < MAX_LOGGED_FILE_ERRORS {
+        warn!("Failed to process file {:?}: {}", path, error);
+    } else {
+        debug!("Failed to process file {:?}: {}", path, error);
+    }
+    *logged_errors += 1;
 }
 
 #[cfg(test)]
@@ -572,6 +554,27 @@ mod tests {
     }
 
     #[test]
+    fn given_same_mtime_but_different_size_when_incremental_scan_then_file_updated() {
+        let (db, _temp_db) = create_test_db();
+        let temp_dir = TempDir::new().unwrap();
+        let file_path = create_test_audio_file(temp_dir.path(), "song1.mp3");
+
+        let scanner = LibraryScanner::new(temp_dir.path().to_path_buf(), db.clone());
+        scanner.full_scan().unwrap();
+
+        let mtime = fs::metadata(&file_path).unwrap().modified().unwrap();
+        let mut file = File::create(&file_path).unwrap();
+        file.write_all(b"replaced content").unwrap();
+        file.set_modified(mtime).unwrap();
+        drop(file);
+
+        let result = scanner.incremental_scan().unwrap();
+
+        assert_eq!(result.updated, 1);
+        assert_eq!(result.deleted, 0);
+    }
+
+    #[test]
     fn given_deleted_files_when_incremental_scan_then_files_removed_from_database() {
         let (db, _temp_db) = create_test_db();
         let temp_dir = TempDir::new().unwrap();
@@ -591,6 +594,23 @@ mod tests {
         let tracks = db.get_all_tracks().unwrap();
         assert_eq!(tracks.len(), 1);
         assert!(tracks[0].file_path.contains("song2.mp3"));
+    }
+
+    #[test]
+    fn given_empty_music_directory_when_incremental_scan_then_existing_tracks_are_kept() {
+        let (db, _temp_db) = create_test_db();
+        let temp_dir = TempDir::new().unwrap();
+        let file_path = create_test_audio_file(temp_dir.path(), "song1.mp3");
+
+        let scanner = LibraryScanner::new(temp_dir.path().to_path_buf(), db.clone());
+        scanner.full_scan().unwrap();
+
+        fs::remove_file(&file_path).unwrap();
+
+        let result = scanner.incremental_scan().unwrap();
+
+        assert_eq!(result.deleted, 0);
+        assert_eq!(db.track_count().unwrap(), 1);
     }
 
     #[test]
@@ -634,39 +654,26 @@ mod tests {
         assert_eq!(result.added, 8);
     }
 
+    #[cfg(unix)]
     #[test]
-    fn given_ffprobe_stdout_when_parsing_duration_then_rounds_to_nearest_second() {
-        assert_eq!(parse_ffprobe_duration("12.4\n"), Some(12));
-        assert_eq!(parse_ffprobe_duration("12.6\n"), Some(13));
-        assert_eq!(parse_ffprobe_duration("  180.0  "), Some(180));
-    }
+    fn given_non_utf8_filename_when_full_scan_then_skips_it_and_keeps_scanning() {
+        use std::ffi::OsString;
+        use std::os::unix::ffi::OsStringExt;
 
-    #[test]
-    fn given_unusable_ffprobe_stdout_when_parsing_duration_then_reports_unknown() {
-        assert_eq!(parse_ffprobe_duration(""), None);
-        assert_eq!(parse_ffprobe_duration("N/A"), None);
-        assert_eq!(parse_ffprobe_duration("0"), None);
-        assert_eq!(parse_ffprobe_duration("-5"), None);
-        assert_eq!(parse_ffprobe_duration("inf"), None);
-    }
-
-    #[test]
-    fn given_unreadable_audio_file_when_extracting_duration_then_reports_unknown() {
+        let (db, _temp_db) = create_test_db();
         let temp_dir = TempDir::new().unwrap();
-        // Create a file with no audio content (invalid)
-        let test_file = temp_dir.path().join("invalid.mp3");
-        let mut file = File::create(&test_file).unwrap();
-        file.write_all(b"not audio").unwrap();
-        drop(file);
+        create_test_audio_file(temp_dir.path(), "song1.mp3");
+        let non_utf8 = temp_dir
+            .path()
+            .join(OsString::from_vec(b"bad\xff.mp3".to_vec()));
+        File::create(&non_utf8).unwrap();
 
-        let scanner = LibraryScanner::new(
-            temp_dir.path().to_path_buf(),
-            LibraryDatabase::new(":memory:").unwrap(),
-        );
-        let duration = scanner.extract_duration_seconds(&test_file);
+        let scanner = LibraryScanner::new(temp_dir.path().to_path_buf(), db.clone());
+        let result = scanner.full_scan().unwrap();
 
-        // An unmeasurable file must stay unknown so the single playback fallback
-        // in AudioReader handles it and logs, rather than persisting a fake 180s.
-        assert_eq!(duration, None);
+        assert_eq!(result.added, 1);
+        assert_eq!(result.errors.len(), 1);
+        assert!(result.errors[0].contains("non-UTF8"));
+        assert_eq!(db.track_count().unwrap(), 1);
     }
 }
