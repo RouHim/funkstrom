@@ -1,3 +1,15 @@
+# [1.8.0](https://github.com/RouHim/funkstrom/compare/1.7.4...1.8.0) (2026-12-04)
+
+### Bug Fixes
+
+* **scanner:** clear committed batches and configure WAL before the pool ([8157cd8](https://github.com/RouHim/funkstrom/commit/8157cd89855b22a0fb2455fcf425a6496df98992))
+* **stream:** close the Ogg encoder cleanly at every track change ([2a85cdc](https://github.com/RouHim/funkstrom/commit/2a85cdc101c61aa2aa02be198844edf5e1b2af23))
+* **stream:** harden encoder stop and track-wrap detection ([8ab0b5f](https://github.com/RouHim/funkstrom/commit/8ab0b5f3a7ad9f6bc81f57cf4aba305a1ebd13f4))
+
+### Features
+
+* **scanner:** harden and parallelize library scanning ([c87dada](https://github.com/RouHim/funkstrom/commit/c87dada00c1fc36d1d7efc3206ee1423d6d06bac))
+
 ## [1.7.4](https://github.com/RouHim/funkstrom/compare/1.7.3...1.7.4) (2026-11-30)
 
 ### Bug Fixes
