@@ -163,8 +163,11 @@ impl FanoutBuffer {
             return (cursor, None);
         };
         if cursor.next_seq <= prologue.start_seq {
-            // The burst still reaches back to the first chunk of the run, so
-            // the header arrives in band and must not be repeated.
+            // The ring still holds the first chunk of the run, so the header
+            // arrives in band and must not be repeated. Start there: chunks
+            // before it belong to the previous encoder run and would put a
+            // different logical stream in front of the header.
+            cursor.next_seq = prologue.start_seq;
             return (cursor, None);
         }
         // Skip any chunks that carry only a fragment of the header we are
@@ -292,6 +295,31 @@ mod tests {
 
         assert_eq!(prologue, None);
         assert_eq!(cursor.next_seq, 0);
+    }
+
+    #[test]
+    fn given_burst_reaching_into_previous_run_when_creating_listener_cursor_then_starts_at_current_run(
+    ) {
+        let mut buffer = FanoutBuffer::new(100, 1024 * 1024);
+        for _ in 0..5 {
+            buffer.push(bytes("old-run-audio"));
+        }
+        buffer.push(bytes("new-header"));
+        buffer.install_prologue(bytes("new-header"), 5, 5);
+        for _ in 0..10 {
+            buffer.push(bytes("new-run-audio"));
+        }
+
+        let (cursor, prologue) = buffer.new_listener_cursor(50);
+
+        assert_eq!(
+            prologue, None,
+            "the header is still in the ring and must arrive in band"
+        );
+        assert_eq!(
+            cursor.next_seq, 5,
+            "the listener must start at the current run, not inside the previous one"
+        );
     }
 
     #[test]

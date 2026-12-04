@@ -3,6 +3,7 @@ use log::{debug, error, warn};
 use std::io::{BufReader, Read};
 use std::path::Path;
 use std::process::Child;
+use std::time::{Duration, Instant};
 // Constants for audio processing configuration
 const AUDIO_CHUNK_SIZE: usize = 8192; // 8KB chunks for reading audio data
 const INITIAL_BACKOFF_MS: u64 = 1000;
@@ -138,7 +139,50 @@ impl AudioProcess {
         }
     }
 
+    /// Asks FFmpeg to stop after flushing what it has buffered.
+    ///
+    /// A killed encoder never writes the container trailer, so the tail of its
+    /// output is an incomplete page. SIGTERM lets FFmpeg close the muxer and
+    /// finish the page, which keeps the stream decodable at a track change.
+    #[cfg(unix)]
+    pub(crate) fn request_stop(&mut self) {
+        let pid = self.child.id() as libc::pid_t;
+        // SAFETY: `pid` identifies this live child; `kill` only delivers a
+        // signal and is safe to call on any process id.
+        if unsafe { libc::kill(pid, libc::SIGTERM) } != 0 {
+            debug!(
+                "Unable to signal FFmpeg process: {}",
+                std::io::Error::last_os_error()
+            );
+        }
+    }
+
+    /// Without POSIX signals there is no way to ask for a flush, so the
+    /// encoder is terminated directly.
+    #[cfg(not(unix))]
+    pub(crate) fn request_stop(&mut self) {
+        if let Err(e) = self.child.kill() {
+            debug!("Unable to kill FFmpeg process: {}", e);
+        }
+    }
+
+    /// Stops the encoder, giving it a moment to flush before killing it.
     pub(crate) fn terminate(mut self) {
+        self.request_stop();
+        let deadline = Instant::now() + Duration::from_millis(500);
+        loop {
+            match self.child.try_wait() {
+                Ok(Some(_)) => return,
+                Ok(None) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Ok(None) => break,
+                Err(e) => {
+                    debug!("Unable to wait for FFmpeg process: {}", e);
+                    break;
+                }
+            }
+        }
         if let Err(e) = self.child.kill() {
             debug!("Unable to kill FFmpeg process cleanly: {}", e);
         }

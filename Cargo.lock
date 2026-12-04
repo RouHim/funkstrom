@@ -424,6 +424,7 @@ dependencies = [
  "fastrand",
  "futures-core",
  "id3",
+ "libc",
  "log",
  "mimalloc",
  "r2d2",

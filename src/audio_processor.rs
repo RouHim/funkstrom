@@ -4,7 +4,7 @@ use crossbeam_channel::unbounded;
 use crossbeam_channel::Sender;
 use log::{debug, error, info, warn};
 use std::io::ErrorKind;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -175,6 +175,12 @@ impl FFmpegProcessor {
         tokio::spawn(async move {
             let mut current_process: Option<AudioProcess> = None;
             let mut current_snapshot = timeline_rx.borrow().clone();
+            let mut encoding_track: Option<(PathBuf, u64)> = None;
+            let mut encoding_stopping = false;
+            // A track whose encoder reached EOF while the PlaybackDirector
+            // still listed it. Re-encoding it would start a second logical
+            // stream for the same song and reset the timeline mid-stream.
+            let mut finished: Option<(PathBuf, u64, f64)> = None;
             let mut consecutive_failures: u32 = 0;
             let mut idle_since: Option<Instant> = None;
 
@@ -182,13 +188,17 @@ impl FFmpegProcessor {
                 |next_snapshot: TimelineSnapshot,
                  current_snapshot: &mut TimelineSnapshot,
                  current_process: &mut Option<AudioProcess>,
+                 encoding_stopping: &mut bool,
                  consecutive_failures: &mut u32| {
                     let should_restart = next_snapshot.generation != current_snapshot.generation
                         || next_snapshot.track_path != current_snapshot.track_path;
 
                     if should_restart {
-                        if let Some(process) = current_process.take() {
-                            process.terminate()
+                        if let Some(process) = current_process.as_mut() {
+                            // Let FFmpeg finish the page it is writing and
+                            // close the container; the loop drains the tail.
+                            process.request_stop();
+                            *encoding_stopping = true;
                         }
                         // Reset consecutive failures on generation change
                         if next_snapshot.generation != current_snapshot.generation {
@@ -210,9 +220,31 @@ impl FFmpegProcessor {
                         .map(|start| start.elapsed().as_secs() > IDLE_GRACE_PERIOD_SECS)
                         .unwrap_or(false)
                     {
-                        if let Some(process) = current_process.take() {
-                            process.terminate();
+                        if let Some(mut process) = current_process.take() {
+                            process.request_stop();
+                            // Drain the flushed tail into the ring so the
+                            // paused stream ends on a page boundary; a
+                            // listener that joins later must not inherit a
+                            // half-written container page.
+                            let mut drained = Vec::new();
+                            while let Ok((returned, Ok(Some(chunk)))) =
+                                tokio::task::spawn_blocking(move || {
+                                    let result = process.read_chunk();
+                                    (process, result)
+                                })
+                                .await
+                            {
+                                process = returned;
+                                drained.push(chunk);
+                            }
+                            for chunk in drained {
+                                if chunk_tx.send(chunk).is_err() {
+                                    break;
+                                }
+                            }
                         }
+                        encoding_track = None;
+                        encoding_stopping = false;
                         is_paused.store(true, Ordering::SeqCst);
                         info!(
                             "No listeners for {}s, pausing FFmpeg processing",
@@ -233,6 +265,7 @@ impl FFmpegProcessor {
                                                 next_snapshot,
                                                 &mut current_snapshot,
                                                 &mut current_process,
+                                                &mut encoding_stopping,
                                                 &mut consecutive_failures,
                                             );
                                         }
@@ -267,6 +300,7 @@ impl FFmpegProcessor {
                             next_snapshot,
                             &mut current_snapshot,
                             &mut current_process,
+                            &mut encoding_stopping,
                             &mut consecutive_failures,
                         );
                     }
@@ -275,6 +309,23 @@ impl FFmpegProcessor {
                 is_paused.store(false, Ordering::SeqCst);
 
                 if current_process.is_none() {
+                    if let Some((finished_path, finished_generation, finished_elapsed)) =
+                        finished.as_ref()
+                    {
+                        let elapsed_now = timeline_rx.borrow().elapsed_in_track_secs;
+                        let same_playthrough = current_snapshot.track_path == *finished_path
+                            && current_snapshot.generation == *finished_generation
+                            && elapsed_now + 0.25 >= *finished_elapsed;
+                        if same_playthrough {
+                            tokio::time::sleep(tokio::time::Duration::from_millis(
+                                PROCESS_POLL_INTERVAL_MS,
+                            ))
+                            .await;
+                            continue;
+                        }
+                    }
+                    finished = None;
+
                     let track = current_snapshot.track_path.clone();
 
                     if track.as_os_str().is_empty() {
@@ -285,10 +336,11 @@ impl FFmpegProcessor {
                         continue;
                     }
 
+                    let elapsed = timeline_rx.borrow().elapsed_in_track_secs;
                     let track_str = track.to_string_lossy().to_string();
                     let result = self.start_conversion_internal(
                         &track_str,
-                        Some(current_snapshot.elapsed_in_track_secs),
+                        Some(elapsed),
                         Some(&current_snapshot.current_metadata),
                     );
 
@@ -296,11 +348,11 @@ impl FFmpegProcessor {
                         Ok(process) => {
                             debug!(
                                 "Started timeline processing track: {:?}, generation: {}, seek: {}",
-                                track,
-                                current_snapshot.generation,
-                                current_snapshot.elapsed_in_track_secs
+                                track, current_snapshot.generation, elapsed
                             );
                             current_process = Some(process);
+                            encoding_track = Some((track, current_snapshot.generation));
+                            encoding_stopping = false;
                         }
                         Err(e) => {
                             error!(
@@ -330,27 +382,52 @@ impl FFmpegProcessor {
                             consecutive_failures = 0;
                         }
                         Ok((_process, Ok(None))) => {
+                            let stopped = encoding_stopping;
+                            encoding_stopping = false;
+                            let track = encoding_track.take().unwrap_or_else(|| {
+                                (
+                                    current_snapshot.track_path.clone(),
+                                    current_snapshot.generation,
+                                )
+                            });
                             info!(
                                 "Timeline track completed: {:?}, generation: {}",
-                                current_snapshot.track_path, current_snapshot.generation
+                                track.0, track.1
                             );
+                            // A URL is reopened on EOF: liveset programs and
+                            // network sources are meant to be reconnected,
+                            // while a local file that ended is waiting for the
+                            // PlaybackDirector to advance.
+                            let is_url = is_url_input(&track.0.to_string_lossy());
+                            finished = (!stopped && !is_url).then(|| {
+                                (track.0, track.1, timeline_rx.borrow().elapsed_in_track_secs)
+                            });
                             consecutive_failures = 0;
                         }
                         Ok((_process, Err(e))) => {
-                            let error_message = e.to_string();
-                            if error_message.contains("non-zero status") {
-                                error!(
-                                    "FFmpeg process failed for timeline track {:?}: {}",
-                                    current_snapshot.track_path, error_message
-                                );
+                            encoding_track = None;
+                            if encoding_stopping {
+                                encoding_stopping = false;
+                                info!("Timeline track stopped for a track change");
+                                consecutive_failures = 0;
                             } else {
-                                error!("Error reading from FFmpeg process: {}", error_message);
+                                let error_message = e.to_string();
+                                if error_message.contains("non-zero status") {
+                                    error!(
+                                        "FFmpeg process failed for timeline track {:?}: {}",
+                                        current_snapshot.track_path, error_message
+                                    );
+                                } else {
+                                    error!("Error reading from FFmpeg process: {}", error_message);
+                                }
+                                consecutive_failures += 1;
                             }
-                            consecutive_failures += 1;
                         }
                         Err(e) => {
                             error!("spawn_blocking panicked reading audio chunk: {}", e);
                             current_process = None;
+                            encoding_track = None;
+                            encoding_stopping = false;
                             consecutive_failures += 1;
                         }
                     }
@@ -373,6 +450,7 @@ impl FFmpegProcessor {
                                         next_snapshot,
                                         &mut current_snapshot,
                                         &mut current_process,
+                                        &mut encoding_stopping,
                                         &mut consecutive_failures,
                                     );
                                 }
@@ -414,6 +492,13 @@ pub(crate) mod tests {
             elapsed_in_track_secs: 0.0,
             generation,
             current_metadata: TrackMetadata::default(),
+        }
+    }
+
+    fn snapshot_with_elapsed(track: &str, generation: u64, elapsed: f64) -> TimelineSnapshot {
+        TimelineSnapshot {
+            elapsed_in_track_secs: elapsed,
+            ..snapshot_with(track, generation)
         }
     }
 
@@ -526,6 +611,197 @@ exit 0
             recv_result.is_ok(),
             "expected timeline processing to stream audio chunks"
         );
+    }
+
+    fn create_start_logging_ffmpeg_script(log: &Path, body: &str) -> (tempfile::TempDir, String) {
+        create_fake_ffmpeg_script(&format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> {}\n{body}",
+            log.display()
+        ))
+    }
+
+    fn recorded_starts(log: &Path) -> usize {
+        std::fs::read_to_string(log)
+            .map(|text| text.lines().count())
+            .unwrap_or(0)
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn given_track_reaches_eof_when_timeline_still_lists_it_then_it_is_not_encoded_again() {
+        let log_dir = tempdir().expect("temporary directory should be created");
+        let log = log_dir.path().join("starts.log");
+        let (_script_dir, fake_ffmpeg_path) =
+            create_start_logging_ffmpeg_script(&log, "printf 'audio'\nexit 0\n");
+
+        let track = log_dir.path().join("track.mp3");
+        std::fs::write(&track, b"audio").expect("track file should be written");
+        let track = track.to_string_lossy().to_string();
+
+        let processor = FFmpegProcessor::new(Some(fake_ffmpeg_path), 48000, 192, 2, Format::Mp3);
+        let (timeline_tx, timeline_rx) = watch::channel(snapshot_with(&track, 0));
+        let (chunk_tx, chunk_rx) = unbounded::<Bytes>();
+        let is_paused = Arc::new(AtomicBool::new(false));
+        let listeners = Listeners::new();
+
+        processor.start_timeline_streaming_service(timeline_rx, chunk_tx, is_paused, listeners);
+
+        tokio::time::sleep(Duration::from_millis(300)).await;
+
+        assert_eq!(
+            recorded_starts(&log),
+            1,
+            "a local track that reached EOF must not be started again while the timeline still lists it"
+        );
+
+        drop(timeline_tx);
+        drop(chunk_rx);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn given_url_track_reaches_eof_when_timeline_still_lists_it_then_it_is_reopened() {
+        let log_dir = tempdir().expect("temporary directory should be created");
+        let log = log_dir.path().join("starts.log");
+        let (_script_dir, fake_ffmpeg_path) =
+            create_start_logging_ffmpeg_script(&log, "printf 'audio'\nexit 0\n");
+
+        let processor = FFmpegProcessor::new(Some(fake_ffmpeg_path), 48000, 192, 2, Format::Mp3);
+        let (timeline_tx, timeline_rx) =
+            watch::channel(snapshot_with("https://example.com/liveset", 0));
+        let (chunk_tx, chunk_rx) = unbounded::<Bytes>();
+        let is_paused = Arc::new(AtomicBool::new(false));
+        let listeners = Listeners::new();
+
+        processor.start_timeline_streaming_service(timeline_rx, chunk_tx, is_paused, listeners);
+
+        tokio::time::sleep(Duration::from_millis(300)).await;
+
+        assert!(
+            recorded_starts(&log) >= 2,
+            "a network source that reached EOF must be reopened, got {} start(s)",
+            recorded_starts(&log)
+        );
+
+        drop(timeline_tx);
+        drop(chunk_rx);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn given_finished_track_rewound_by_timeline_then_it_is_encoded_again() {
+        let log_dir = tempdir().expect("temporary directory should be created");
+        let log = log_dir.path().join("starts.log");
+        let (_script_dir, fake_ffmpeg_path) =
+            create_start_logging_ffmpeg_script(&log, "sleep 0.15\nprintf 'audio'\nexit 0\n");
+
+        let track = log_dir.path().join("loop.mp3");
+        std::fs::write(&track, b"audio").expect("track file should be written");
+        let track = track.to_string_lossy().to_string();
+
+        let processor = FFmpegProcessor::new(Some(fake_ffmpeg_path), 48000, 192, 2, Format::Mp3);
+        let (timeline_tx, timeline_rx) = watch::channel(snapshot_with(&track, 0));
+        let (chunk_tx, chunk_rx) = unbounded::<Bytes>();
+        let is_paused = Arc::new(AtomicBool::new(false));
+        let listeners = Listeners::new();
+
+        processor.start_timeline_streaming_service(timeline_rx, chunk_tx, is_paused, listeners);
+
+        timeline_tx
+            .send(snapshot_with_elapsed(&track, 0, 5.0))
+            .expect("progress snapshot should be delivered");
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        assert_eq!(
+            recorded_starts(&log),
+            1,
+            "the finished track must stay idle until the timeline advances"
+        );
+
+        // A single-track playlist advances to the same path; the elapsed time
+        // reset is what identifies the new playthrough.
+        timeline_tx
+            .send(snapshot_with_elapsed(&track, 0, 0.1))
+            .expect("rewound snapshot should be delivered");
+        tokio::time::sleep(Duration::from_millis(300)).await;
+
+        assert_eq!(
+            recorded_starts(&log),
+            2,
+            "a track restarted from the beginning must be encoded again"
+        );
+
+        drop(timeline_tx);
+        drop(chunk_rx);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn given_track_change_when_stopping_then_flushed_tail_precedes_the_next_track() {
+        let (_temp_dir, fake_ffmpeg_path) = create_fake_ffmpeg_script(
+            r#"#!/bin/sh
+case "$*" in
+  *second*)
+    printf 'second'
+    exit 0
+    ;;
+esac
+printf 'first'
+trap 'printf "tail"; exit 0' TERM
+while :; do sleep 0.02; done
+"#,
+        );
+
+        let processor = FFmpegProcessor::new(Some(fake_ffmpeg_path), 48000, 192, 2, Format::Mp3);
+        let (timeline_tx, timeline_rx) =
+            watch::channel(snapshot_with("https://example.com/first", 0));
+        let (chunk_tx, chunk_rx) = unbounded::<Bytes>();
+        let is_paused = Arc::new(AtomicBool::new(false));
+        let listeners = Listeners::new();
+
+        processor.start_timeline_streaming_service(timeline_rx, chunk_tx, is_paused, listeners);
+
+        let next_chunk = |rx: crossbeam_channel::Receiver<Bytes>| {
+            tokio::task::spawn_blocking(move || rx.recv_timeout(Duration::from_secs(2)).ok())
+        };
+
+        let first = next_chunk(chunk_rx.clone())
+            .await
+            .expect("receiving must not panic")
+            .expect("first track must produce audio");
+        assert_eq!(&first[..], b"first");
+
+        timeline_tx
+            .send(snapshot_with("https://example.com/second", 0))
+            .expect("track change should be delivered");
+
+        let mut received = Vec::new();
+        for _ in 0..4 {
+            if let Some(chunk) = next_chunk(chunk_rx.clone())
+                .await
+                .expect("receiving must not panic")
+            {
+                received.extend_from_slice(&chunk);
+                if received.windows(6).any(|window| window == b"second") {
+                    break;
+                }
+            }
+        }
+
+        assert!(
+            received.windows(4).any(|window| window == b"tail"),
+            "the stopping encoder must flush its tail into the stream, got {:?}",
+            String::from_utf8_lossy(&received)
+        );
+        let tail_at = received
+            .windows(4)
+            .position(|window| window == b"tail")
+            .expect("tail position");
+        let second_at = received
+            .windows(6)
+            .position(|window| window == b"second")
+            .expect("second track position");
+        assert!(
+            tail_at < second_at,
+            "the previous track's tail must arrive before the next track starts"
+        );
+
+        drop(timeline_tx);
     }
 
     #[tokio::test(flavor = "current_thread")]
