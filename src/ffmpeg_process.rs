@@ -3,11 +3,17 @@ use log::{debug, error, warn};
 use std::io::{BufReader, Read};
 use std::path::Path;
 use std::process::Child;
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 // Constants for audio processing configuration
 const AUDIO_CHUNK_SIZE: usize = 8192; // 8KB chunks for reading audio data
 const INITIAL_BACKOFF_MS: u64 = 1000;
 const MAX_BACKOFF_MS: u64 = 5_000;
+// How long an encoder may take to flush its tail after SIGTERM before the
+// process group is killed. Cooperative FFmpeg finishes in milliseconds.
+const STOP_GRACE: Duration = Duration::from_millis(1000);
+const TERMINATE_GRACE_MS: u64 = 500;
+const REAP_POLL_INTERVAL: Duration = Duration::from_millis(10);
 
 /// Heuristic only: returns true for any value containing '/'. This means URLs
 /// (e.g. "https://host/x") also match; callers must not treat this as a strict
@@ -68,9 +74,12 @@ pub(crate) fn is_url_input(input: &str) -> bool {
 }
 
 pub(crate) struct AudioProcess {
-    child: Child,
+    // Shared so the stop watchdog can check for a live child and kill it
+    // without racing the reaper that collects the exit status.
+    child: Arc<Mutex<Child>>,
     reader: Option<BufReader<std::process::ChildStdout>>,
     stderr: Option<BufReader<std::process::ChildStderr>>,
+    stop_requested: bool,
 }
 
 impl AudioProcess {
@@ -78,10 +87,19 @@ impl AudioProcess {
         let reader = child.stdout.take().map(BufReader::new);
         let stderr = child.stderr.take().map(BufReader::new);
         Self {
-            child,
+            child: Arc::new(Mutex::new(child)),
             reader,
             stderr,
+            stop_requested: false,
         }
+    }
+
+    fn child(&self) -> MutexGuard<'_, Child> {
+        // A panic elsewhere must not poison the stop path: the handle itself
+        // stays usable, so recover the guard instead of unwrapping.
+        self.child
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     pub(crate) fn read_chunk(
@@ -101,12 +119,19 @@ impl AudioProcess {
                 Ok(bytes_read) => Ok(Some(Bytes::copy_from_slice(&buffer[..bytes_read]))),
                 Err(e) => {
                     error!("Error reading from FFmpeg stdout: {}", e);
+                    self.reap_nonblocking();
                     Err(e.into())
                 }
             }
         } else {
             Err("No stdout reader available".into())
         }
+    }
+
+    /// Collects an already finished child so it does not stay a zombie.
+    fn reap_nonblocking(&self) {
+        let mut child = self.child();
+        let _ = child.try_wait();
     }
 
     fn wait_for_completion(&mut self) -> Result<bool, Box<dyn std::error::Error + Send + Sync>> {
@@ -118,24 +143,42 @@ impl AudioProcess {
             String::new()
         };
 
-        match self.child.wait() {
-            Ok(status) => {
-                if status.success() {
-                    debug!("FFmpeg process completed successfully");
-                    Ok(true)
-                } else {
-                    warn!(
-                        "FFmpeg process exited with status: {} - stderr: {}",
-                        status,
-                        stderr_output.trim()
-                    );
-                    Ok(false)
+        // Poll instead of blocking in `wait` so the lock stays available for
+        // the stop watchdog while the exit status is being collected.
+        let status = loop {
+            {
+                let mut child = self.child();
+                match child.try_wait() {
+                    Ok(Some(status)) => break status,
+                    Ok(None) => {}
+                    Err(e) => {
+                        error!("Error waiting for FFmpeg process: {}", e);
+                        return Err(e.into());
+                    }
                 }
             }
-            Err(e) => {
-                error!("Error waiting for FFmpeg process: {}", e);
-                Err(e.into())
-            }
+            std::thread::sleep(REAP_POLL_INTERVAL);
+        };
+
+        if status.success() {
+            debug!("FFmpeg process completed successfully");
+            Ok(true)
+        } else if self.stop_requested {
+            // An intentional stop ends on a container trailer, which FFmpeg
+            // reports as a non-zero status; that is not an encoder failure.
+            debug!(
+                "FFmpeg process stopped on request with status: {} - stderr: {}",
+                status,
+                stderr_output.trim()
+            );
+            Ok(false)
+        } else {
+            warn!(
+                "FFmpeg process exited with status: {} - stderr: {}",
+                status,
+                stderr_output.trim()
+            );
+            Ok(false)
         }
     }
 
@@ -144,52 +187,132 @@ impl AudioProcess {
     /// A killed encoder never writes the container trailer, so the tail of its
     /// output is an incomplete page. SIGTERM lets FFmpeg close the muxer and
     /// finish the page, which keeps the stream decodable at a track change.
-    #[cfg(unix)]
+    /// The stop is bounded: an encoder that ignores SIGTERM is killed after
+    /// [`STOP_GRACE`], so a stuck child cannot wedge the stream.
     pub(crate) fn request_stop(&mut self) {
-        let pid = self.child.id() as libc::pid_t;
-        // SAFETY: `pid` identifies this live child; `kill` only delivers a
-        // signal and is safe to call on any process id.
-        if unsafe { libc::kill(pid, libc::SIGTERM) } != 0 {
-            debug!(
-                "Unable to signal FFmpeg process: {}",
-                std::io::Error::last_os_error()
-            );
+        if self.stop_requested {
+            return;
+        }
+        self.stop_requested = true;
+        self.signal_stop();
+        #[cfg(unix)]
+        spawn_stop_watchdog(Arc::clone(&self.child));
+    }
+
+    /// Delivers the polite stop signal without arming a watchdog.
+    fn signal_stop(&mut self) {
+        #[cfg(unix)]
+        self.signal_group(libc::SIGTERM);
+        #[cfg(not(unix))]
+        {
+            // Without POSIX signals there is no way to ask for a flush, so the
+            // encoder is terminated directly.
+            let mut child = self.child();
+            if let Err(e) = child.kill() {
+                debug!("Unable to kill FFmpeg process: {}", e);
+            }
         }
     }
 
-    /// Without POSIX signals there is no way to ask for a flush, so the
-    /// encoder is terminated directly.
-    #[cfg(not(unix))]
-    pub(crate) fn request_stop(&mut self) {
-        if let Err(e) = self.child.kill() {
-            debug!("Unable to kill FFmpeg process: {}", e);
+    /// Delivers `signal` to the encoder's process group.
+    ///
+    /// FFmpeg is spawned as its own process group leader, so the negative pid
+    /// also reaches wrapper scripts and the children they spawned. The live
+    /// check and the signal run under the child lock, which keeps a reaped pid
+    /// from ever being signalled.
+    #[cfg(unix)]
+    fn signal_group(&self, signal: libc::c_int) {
+        signal_live_group(&mut self.child(), signal);
+    }
+
+    /// Kills the encoder immediately, skipping the flush.
+    fn kill_now(&mut self) {
+        #[cfg(unix)]
+        self.signal_group(libc::SIGKILL);
+        #[cfg(not(unix))]
+        {
+            let mut child = self.child();
+            if let Err(e) = child.kill() {
+                debug!("Unable to kill FFmpeg process cleanly: {}", e);
+            }
         }
     }
 
     /// Stops the encoder, giving it a moment to flush before killing it.
     pub(crate) fn terminate(mut self) {
-        self.request_stop();
-        let deadline = Instant::now() + Duration::from_millis(500);
+        // This path enforces its own deadline, so no watchdog is armed.
+        self.signal_stop();
+        let deadline = Instant::now() + Duration::from_millis(TERMINATE_GRACE_MS);
         loop {
-            match self.child.try_wait() {
-                Ok(Some(_)) => return,
-                Ok(None) if Instant::now() < deadline => {
-                    std::thread::sleep(Duration::from_millis(10));
+            let finished = {
+                let mut child = self.child();
+                match child.try_wait() {
+                    Ok(Some(_)) => true,
+                    Ok(None) if Instant::now() < deadline => false,
+                    Ok(None) => break,
+                    Err(e) => {
+                        debug!("Unable to wait for FFmpeg process: {}", e);
+                        break;
+                    }
                 }
-                Ok(None) => break,
-                Err(e) => {
-                    debug!("Unable to wait for FFmpeg process: {}", e);
-                    break;
-                }
+            };
+            if finished {
+                return;
             }
+            std::thread::sleep(REAP_POLL_INTERVAL);
         }
-        if let Err(e) = self.child.kill() {
-            debug!("Unable to kill FFmpeg process cleanly: {}", e);
-        }
-        if let Err(e) = self.child.wait() {
+        self.kill_now();
+        let mut child = self.child();
+        if let Err(e) = child.wait() {
             debug!("Unable to wait for killed FFmpeg process: {}", e);
         }
     }
+}
+
+/// Kills an encoder that is still running after the stop grace period.
+///
+/// A hung encoder — or a wrapper script that does not forward signals — would
+/// otherwise keep the stdout pipe open forever and block the reader, so no
+/// successor track could start.
+#[cfg(unix)]
+fn spawn_stop_watchdog(child: Arc<Mutex<Child>>) {
+    std::thread::spawn(move || {
+        std::thread::sleep(STOP_GRACE);
+        let mut child = child
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if signal_live_group(&mut child, libc::SIGKILL) {
+            debug!("Killed FFmpeg process group that ignored the stop signal");
+        }
+    });
+}
+
+/// Delivers `signal` to the process group of `child` if it is still alive.
+///
+/// Returns `true` when a live child was found and the group was signalled.
+/// The caller holds the child lock, so the reaper cannot collect the child
+/// between the liveness check and the signal.
+#[cfg(unix)]
+fn signal_live_group(child: &mut Child, signal: libc::c_int) -> bool {
+    match child.try_wait() {
+        Ok(Some(_)) => return false,
+        Ok(None) => {}
+        Err(e) => {
+            debug!("Unable to check FFmpeg process state: {}", e);
+            return false;
+        }
+    }
+    let pid = child.id() as libc::pid_t;
+    // SAFETY: `pid` belongs to the live child, whose process group id is also
+    // `pid`, so the group cannot have been recycled while the child lives.
+    if unsafe { libc::kill(-pid, signal) } != 0 {
+        debug!(
+            "Unable to signal FFmpeg process group: {}",
+            std::io::Error::last_os_error()
+        );
+        let _ = child.kill();
+    }
+    true
 }
 
 #[cfg(test)]
