@@ -10,8 +10,8 @@ pub struct ListenerCursor {
     pub next_seq: u64,
 }
 
-/// Codec header pages of the current encoder run, kept after they scroll out
-/// of the ring so a listener that joins later can still decode the stream.
+/// Canonical codec header pages of the stream, kept after they scroll out of
+/// the ring so a listener that joins later can still decode the stream.
 #[derive(Debug, Clone)]
 pub struct StreamPrologue {
     bytes: Bytes,
@@ -129,13 +129,14 @@ impl FanoutBuffer {
         chunk
     }
 
-    /// Remembers the container header of the encoder run that started in ring
-    /// chunk `start_seq` and completed in `end_seq`.
+    /// Remembers the canonical container header that started in ring chunk
+    /// `start_seq` and completed in `end_seq`.
     ///
     /// MP3 and AAC frames are self-synchronising, so a listener may join at any
-    /// byte. Ogg containers are not: the codec header pages are written once
-    /// per encoder run and are gone from the ring shortly after. Keeping them
-    /// here lets a listener that joins later still decode the stream.
+    /// byte. Ogg containers are not: the codec header pages are only valid as
+    /// a prefix of the stream and are gone from the ring shortly after.
+    /// Keeping them here lets a listener that joins later still decode the
+    /// stream.
     pub fn install_prologue(&mut self, header: Bytes, start_seq: u64, end_seq: u64) {
         if header.is_empty() {
             return;
@@ -147,26 +148,18 @@ impl FanoutBuffer {
         });
     }
 
-    /// Drops the header of a superseded encoder run before the new run's
-    /// header is complete, so a listener joining in that window is never sent
-    /// the previous run's codec header.
-    pub fn discard_prologue(&mut self) {
-        self.prologue = None;
-    }
-
     /// Cursor for a listener that just connected, plus the header it must
-    /// receive before the ring content because it joins after the current
-    /// encoder run began.
+    /// receive before the ring content because it joins after the stream
+    /// began.
     pub fn new_listener_cursor(&self, burst_chunks: usize) -> (ListenerCursor, Option<Bytes>) {
         let mut cursor = self.new_cursor_with_burst(burst_chunks);
         let Some(prologue) = self.prologue.as_ref() else {
             return (cursor, None);
         };
         if cursor.next_seq <= prologue.start_seq {
-            // The ring still holds the first chunk of the run, so the header
-            // arrives in band and must not be repeated. Start there: chunks
-            // before it belong to the previous encoder run and would put a
-            // different logical stream in front of the header.
+            // The ring still holds the first chunk of the stream, so the
+            // header arrives in band and must not be repeated. Start there:
+            // earlier chunks cannot be part of this stream.
             cursor.next_seq = prologue.start_seq;
             return (cursor, None);
         }
@@ -336,24 +329,6 @@ mod tests {
         assert_eq!(
             cursor.next_seq, 6,
             "the listener starts after the chunks that only carried header fragments"
-        );
-    }
-
-    #[test]
-    fn given_discarded_prologue_when_creating_late_listener_cursor_then_none_is_returned() {
-        let mut buffer = FanoutBuffer::new(100, 1024 * 1024);
-        buffer.push(bytes("header-and-audio"));
-        buffer.install_prologue(bytes("old-header"), 0, 0);
-        for _ in 0..10 {
-            buffer.push(bytes("audio"));
-        }
-        buffer.discard_prologue();
-
-        let (_, prologue) = buffer.new_listener_cursor(2);
-
-        assert_eq!(
-            prologue, None,
-            "a prologue from a superseded encoder run must not be replayed"
         );
     }
 

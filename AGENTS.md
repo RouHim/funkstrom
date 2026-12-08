@@ -126,7 +126,7 @@ cargo fmt
 | `src/library_db.rs`        | SQLite layer — rusqlite + r2d2 pool, WAL mode, batch operations                                                                     |
 | `src/hearthis_client.rs`   | Hearthis.at API client — feed/genre endpoints, random track selection                                                               |
 | `src/m3u_parser.rs`        | M3U playlist parser — relative/absolute paths, validation                                                                           |
-| `src/ogg_header.rs`        | Ogg header capture — finds the codec header pages every late listener needs before mid-stream pages                                  |
+| `src/ogg_stream.rs`        | Ogg stream continuity — rewrites per-track encoder runs into one logical stream, keeps the canonical header for late listeners            |
 | `src/audio_metadata.rs`    | Track metadata extraction — audiotags + ICY/JSON formatting                                                                         |
 | `src/format.rs`             | Stream format value — codec/muxer/MIME mapping, single-parse deserialization                                                       |
 | `src/ffmpeg_process.rs`     | FFmpeg subprocess wrapper — executable path resolution, chunked stdout reading, restart backoff                                                  |

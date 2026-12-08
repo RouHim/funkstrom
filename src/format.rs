@@ -83,6 +83,12 @@ impl Format {
     pub(crate) fn wants_container_tags(self) -> bool {
         matches!(self, Self::Opus | Self::Ogg)
     }
+
+    /// Whether the stream is an Ogg container. These streams restart the
+    /// encoder for every track, so the container needs continuity rewriting.
+    pub(crate) fn is_ogg(self) -> bool {
+        matches!(self, Self::Opus | Self::Ogg)
+    }
 }
 
 impl fmt::Display for Format {
@@ -152,6 +158,14 @@ mod tests {
         assert_eq!(Format::Aac.mime(), "audio/aac");
         assert_eq!(Format::Opus.mime(), "audio/ogg");
         assert_eq!(Format::Ogg.mime(), "audio/ogg");
+    }
+
+    #[test]
+    fn given_each_format_when_asking_for_ogg_then_matches_container() {
+        assert!(!Format::Mp3.is_ogg());
+        assert!(!Format::Aac.is_ogg());
+        assert!(Format::Opus.is_ogg());
+        assert!(Format::Ogg.is_ogg());
     }
 
     #[test]
