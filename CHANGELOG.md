@@ -1,3 +1,10 @@
+## [1.8.2](https://github.com/RouHim/funkstrom/compare/1.8.1...1.8.2) (2026-12-08)
+
+### Bug Fixes
+
+* **stream:** discard a killed encoder's partial page at the run boundary ([b9698c2](https://github.com/RouHim/funkstrom/commit/b9698c2ddc65d3337b7bd84cfac54c388ea396b7))
+* **stream:** keep Ogg streams one logical stream across tracks ([d436463](https://github.com/RouHim/funkstrom/commit/d436463553a3cf4518f4b805e917fe4e7ce11a71))
+
 ## [1.8.1](https://github.com/RouHim/funkstrom/compare/1.8.0...1.8.1) (2026-12-05)
 
 # [1.8.0](https://github.com/RouHim/funkstrom/compare/1.7.4...1.8.0) (2026-12-04)
