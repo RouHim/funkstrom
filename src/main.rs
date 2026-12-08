@@ -15,7 +15,7 @@ mod listener_session;
 mod listeners;
 mod log_text;
 mod m3u_parser;
-mod ogg_header;
+mod ogg_stream;
 mod playback_director;
 mod schedule_engine;
 mod server_icecast;
@@ -81,7 +81,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let mut stream_endpoints = Vec::new();
 
     for pipeline in stream_pipelines {
-        let handle = start_buffer_writer(pipeline.buffer.clone(), pipeline.receiver);
+        let handle =
+            start_buffer_writer(pipeline.buffer.clone(), pipeline.receiver, pipeline.format);
         buffer_writer_handles.push(handle);
 
         stream_endpoints.push(StreamEndpoint::new(
@@ -298,9 +299,10 @@ fn setup_audio_pipeline(
 fn start_buffer_writer(
     stream_buffer: SharedFanoutBuffer,
     audio_rx: Receiver<Bytes>,
+    format: Format,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
-        let mut header_capture = ogg_header::HeaderCapture::default();
+        let mut ogg_stream = ogg_stream::OggStream::new(format.is_ogg());
         loop {
             match tokio::task::spawn_blocking({
                 let audio_rx = audio_rx.clone();
@@ -309,17 +311,7 @@ fn start_buffer_writer(
             .await
             {
                 Ok(Ok(audio_data)) => match stream_buffer.write() {
-                    Ok(mut buffer) => {
-                        let seq = buffer.next_seq;
-                        match header_capture.push(&audio_data, seq) {
-                            ogg_header::CaptureStep::Started => buffer.discard_prologue(),
-                            ogg_header::CaptureStep::Complete { header, start_seq } => {
-                                buffer.install_prologue(header, start_seq, seq);
-                            }
-                            ogg_header::CaptureStep::Idle | ogg_header::CaptureStep::Pending => {}
-                        }
-                        buffer.push(audio_data);
-                    }
+                    Ok(mut buffer) => ogg_stream.push(audio_data, &mut buffer),
                     Err(e) => {
                         log::error!("Failed to lock fanout buffer for write: {}", e);
                         break;
