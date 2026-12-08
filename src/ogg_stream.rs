@@ -98,6 +98,19 @@ impl OggStream {
             return;
         }
 
+        // A killed encoder never writes the container trailer, so the bytes
+        // still buffered are the tail of a page that will never complete. The
+        // next FFmpeg process starts with its own BOS page; appending it to the
+        // stale tail would fabricate a page from two runs' bytes and leave the
+        // rest of the new run starting mid-page.
+        if !self.pending.is_empty()
+            && chunk.len() > TYPE_OFFSET
+            && &chunk[..OGG_MAGIC.len()] == OGG_MAGIC
+            && chunk[TYPE_OFFSET] & HEADER_TYPE_BOS != 0
+        {
+            self.pending.clear();
+        }
+
         self.pending.extend_from_slice(&chunk);
         let mut offset = 0;
         while !self.passthrough {
@@ -565,6 +578,62 @@ mod tests {
         ogg.push(chunk.clone(), &mut buffer);
 
         assert_eq!(ring_bytes(&buffer), chunk);
+    }
+
+    #[test]
+    fn given_killed_encoder_tail_when_next_run_starts_then_the_stale_page_is_discarded() {
+        // Run A: header and one audio page arrive, then the process is killed
+        // before the trailer, leaving the body of its last page incomplete.
+        let mut stream_a = header_pages(SERIAL_A);
+        stream_a.extend_from_slice(&page(0, 48_000, SERIAL_A, 2, &[0xfc; 900]));
+        let mut tail = page(0, 96_000, SERIAL_A, 3, &[0xfe; 700]);
+        tail.truncate(tail.len() - 300);
+        stream_a.extend_from_slice(&tail);
+
+        let mut ogg = OggStream::new(true);
+        let mut buffer = FanoutBuffer::new(100, 10_000_000);
+        ogg.push(Bytes::from(stream_a), &mut buffer);
+        assert!(!ogg.pending.is_empty(), "the tail must stay incomplete");
+        ogg.push(Bytes::from(single_run(SERIAL_B, 90_000)), &mut buffer);
+
+        assert!(
+            !ogg.passthrough,
+            "a new run after a killed encoder must keep being rewritten"
+        );
+
+        let stream_bytes = ring_bytes(&buffer);
+        let pages = parse_pages(&stream_bytes);
+        assert_eq!(
+            pages
+                .iter()
+                .filter(|page| page.0 & HEADER_TYPE_BOS != 0)
+                .count(),
+            1,
+            "the stream must contain exactly one BOS page"
+        );
+        assert!(
+            pages.iter().all(|page| page.0 & HEADER_TYPE_EOS == 0),
+            "no page may end the logical stream after a track change"
+        );
+        assert!(
+            pages.iter().all(|page| page.2 == SERIAL_A),
+            "all pages must keep the canonical serial"
+        );
+        assert_eq!(
+            pages.iter().map(|page| page.3).collect::<Vec<_>>(),
+            (0..pages.len() as u32).collect::<Vec<_>>(),
+            "page sequence numbers must stay continuous"
+        );
+        let granules: Vec<u64> = pages.iter().map(|page| page.1).collect();
+        assert_eq!(granules, vec![0, 0, 48_000, 96_000, 138_000]);
+        assert_eq!(pages.len(), 5, "no page may be fabricated from stale bytes");
+        assert_eq!(pages[2].4, vec![0xfc; 900]);
+        assert_eq!(
+            pages[3].4,
+            vec![0xfc; 900],
+            "the new run's audio must arrive whole"
+        );
+        assert_eq!(pages[4].4, vec![0xfd; 700]);
     }
 
     #[test]
