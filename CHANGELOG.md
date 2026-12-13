@@ -1,3 +1,5 @@
+## [1.8.3](https://github.com/RouHim/funkstrom/compare/1.8.2...1.8.3) (2026-12-13)
+
 ## [1.8.2](https://github.com/RouHim/funkstrom/compare/1.8.1...1.8.2) (2026-12-08)
 
 ### Bug Fixes
