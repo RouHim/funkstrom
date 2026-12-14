@@ -1,3 +1,9 @@
+## [1.8.4](https://github.com/RouHim/funkstrom/compare/1.8.3...1.8.4) (2026-12-14)
+
+### Bug Fixes
+
+* **stream:** start new listeners after the last encoder discontinuity ([408370c](https://github.com/RouHim/funkstrom/commit/408370c2a1dc9eabbddad7e21b3aaa3e5dc40e7c))
+
 ## [1.8.3](https://github.com/RouHim/funkstrom/compare/1.8.2...1.8.3) (2026-12-13)
 
 ## [1.8.2](https://github.com/RouHim/funkstrom/compare/1.8.1...1.8.2) (2026-12-08)
