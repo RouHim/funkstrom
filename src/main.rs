@@ -22,9 +22,8 @@ mod server_icecast;
 mod server_swagger;
 mod track_probe;
 
-use audio_processor::FFmpegProcessor;
+use audio_processor::{AudioEvent, FFmpegProcessor};
 use audio_reader::AudioReader;
-use bytes::Bytes;
 use cli::get_config_path;
 use config::Config;
 use crossbeam_channel::{unbounded, Receiver};
@@ -53,7 +52,7 @@ type AudioPipeline = (Vec<StreamPipeline>, watch::Receiver<TimelineSnapshot>);
 struct StreamPipeline {
     name: String,
     buffer: SharedFanoutBuffer,
-    receiver: Receiver<Bytes>,
+    receiver: Receiver<AudioEvent>,
     bitrate: u32,
     format: Format,
     listeners: Listeners,
@@ -298,7 +297,7 @@ fn setup_audio_pipeline(
 
 fn start_buffer_writer(
     stream_buffer: SharedFanoutBuffer,
-    audio_rx: Receiver<Bytes>,
+    audio_rx: Receiver<AudioEvent>,
     format: Format,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
@@ -310,8 +309,15 @@ fn start_buffer_writer(
             })
             .await
             {
-                Ok(Ok(audio_data)) => match stream_buffer.write() {
+                Ok(Ok(AudioEvent::Chunk(audio_data))) => match stream_buffer.write() {
                     Ok(mut buffer) => ogg_stream.push(audio_data, &mut buffer),
+                    Err(e) => {
+                        log::error!("Failed to lock fanout buffer for write: {}", e);
+                        break;
+                    }
+                },
+                Ok(Ok(AudioEvent::Discontinuity)) => match stream_buffer.write() {
+                    Ok(mut buffer) => buffer.mark_discontinuity(),
                     Err(e) => {
                         log::error!("Failed to lock fanout buffer for write: {}", e);
                         break;

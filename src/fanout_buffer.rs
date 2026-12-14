@@ -28,6 +28,12 @@ pub struct FanoutBuffer {
     pub max_bytes: usize,
     pub current_bytes: usize,
     prologue: Option<StreamPrologue>,
+    /// Write head at the last encoder discontinuity. A listener that joins
+    /// later must not start before it: the audio between a pause and the
+    /// encoder's resume (or between two encoder runs) is out of sequence with
+    /// what the stream plays live. Existing listeners keep their cursors and
+    /// stay untouched.
+    min_listener_seq: u64,
 }
 
 pub type SharedFanoutBuffer = Arc<RwLock<FanoutBuffer>>;
@@ -48,7 +54,20 @@ impl FanoutBuffer {
             max_bytes,
             current_bytes: 0,
             prologue: None,
+            min_listener_seq: 0,
         }
+    }
+
+    /// Marks the current write head as the earliest position a listener that
+    /// joins from now on may start at.
+    ///
+    /// The encoder pauses between the idle grace period and the first new
+    /// listener, and every track change starts a fresh encoder run. Audio
+    /// buffered before that point is not where the stream is live, so a new
+    /// listener must not replay it. Listeners that are already connected keep
+    /// their cursors; only the starting point of future listeners moves.
+    pub fn mark_discontinuity(&mut self) {
+        self.min_listener_seq = self.next_seq;
     }
 
     pub fn push(&mut self, data: Bytes) {
@@ -179,7 +198,7 @@ impl FanoutBuffer {
     pub fn new_cursor_with_burst(&self, burst_chunks: usize) -> ListenerCursor {
         let burst_start = self.next_seq.saturating_sub(burst_chunks as u64);
         ListenerCursor {
-            next_seq: burst_start.max(self.oldest_seq),
+            next_seq: burst_start.max(self.oldest_seq).max(self.min_listener_seq),
         }
     }
 
@@ -344,6 +363,35 @@ mod tests {
         let cursor = buffer.new_cursor_with_burst(2);
 
         assert_eq!(cursor.next_seq, 3);
+    }
+
+    #[test]
+    fn given_discontinuity_when_creating_listener_cursor_then_it_starts_at_the_write_head() {
+        let mut buffer = FanoutBuffer::new(10, 1024);
+        buffer.push(bytes("before-pause"));
+        buffer.mark_discontinuity();
+        buffer.push(bytes("after-resume"));
+
+        let (cursor, prologue) = buffer.new_listener_cursor(50);
+
+        assert_eq!(prologue, None);
+        assert_eq!(
+            cursor.next_seq, 1,
+            "a new listener must start after the discontinuity, not inside the old audio"
+        );
+    }
+
+    #[test]
+    fn given_connected_cursor_when_marking_discontinuity_then_it_still_reads_prior_audio() {
+        let mut buffer = FanoutBuffer::new(10, 1024);
+        buffer.push(bytes("1"));
+        buffer.push(bytes("2"));
+        let mut cursor = ListenerCursor { next_seq: 0 };
+
+        buffer.mark_discontinuity();
+
+        assert_eq!(buffer.read_from_cursor(&mut cursor), Some(bytes("1")));
+        assert_eq!(buffer.read_from_cursor(&mut cursor), Some(bytes("2")));
     }
 
     #[test]
