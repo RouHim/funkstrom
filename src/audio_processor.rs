@@ -26,6 +26,19 @@ const IDLE_GRACE_PERIOD_SECS: u64 = 60;
 // so it is retried instead of pinning the encoder to a finished playthrough.
 const MIN_FINISHED_ELAPSED_SECS: f64 = 0.1;
 
+/// What the encoder loop hands to the buffer writer.
+///
+/// Ordering is the point: the writer applies events in the order the encoder
+/// produced them, so a discontinuity always lands after the audio that
+/// preceded it.
+pub(crate) enum AudioEvent {
+    Chunk(Bytes),
+    /// The encoder stopped or restarted. Audio buffered before this point is
+    /// out of sequence with the live stream, so no listener that joins later
+    /// may start inside it.
+    Discontinuity,
+}
+
 pub struct FFmpegProcessor {
     pub(crate) ffmpeg_path: String,
     pub(crate) sample_rate: u32,
@@ -179,7 +192,7 @@ impl FFmpegProcessor {
     pub fn start_timeline_streaming_service(
         self,
         mut timeline_rx: watch::Receiver<TimelineSnapshot>,
-        chunk_tx: Sender<Bytes>,
+        chunk_tx: Sender<AudioEvent>,
         is_paused: Arc<AtomicBool>,
         listeners: Listeners,
     ) {
@@ -255,10 +268,19 @@ impl FFmpegProcessor {
                                 drained.push(chunk);
                             }
                             for chunk in drained {
-                                if chunk_tx.send(chunk).is_err() {
+                                if chunk_tx.send(AudioEvent::Chunk(chunk)).is_err() {
                                     break;
                                 }
                             }
+                        }
+                        // The encoder is about to stop at a position the
+                        // stream has already left behind. A listener that
+                        // connects during the pause must not replay the
+                        // buffered tail before the resume seeks to the live
+                        // position, so move the listener start past it.
+                        if chunk_tx.send(AudioEvent::Discontinuity).is_err() {
+                            warn!("Failed to send discontinuity - receiver dropped");
+                            break;
                         }
                         encoding_track = None;
                         encoding_stopping = false;
@@ -387,6 +409,13 @@ impl FFmpegProcessor {
                             encoding_track = Some((track, current_snapshot.generation));
                             max_encoding_elapsed = elapsed;
                             encoding_stopping = false;
+                            // A new encoder run starts a new stretch of the
+                            // stream. Listeners that join later start here
+                            // instead of inside the previous run's tail.
+                            if chunk_tx.send(AudioEvent::Discontinuity).is_err() {
+                                warn!("Failed to send discontinuity - receiver dropped");
+                                break;
+                            }
                         }
                         Err(e) => {
                             error!(
@@ -409,7 +438,7 @@ impl FFmpegProcessor {
                         Ok((process, Ok(Some(chunk)))) => {
                             current_process = Some(process);
 
-                            if chunk_tx.send(chunk).is_err() {
+                            if chunk_tx.send(AudioEvent::Chunk(chunk)).is_err() {
                                 warn!("Failed to send audio chunk - receiver dropped");
                                 break;
                             }
@@ -537,6 +566,29 @@ pub(crate) mod tests {
         }
     }
 
+    /// Pulls the next audio chunk, skipping the discontinuity markers the
+    /// encoder emits when it starts a run.
+    async fn next_audio_chunk(
+        rx: &crossbeam_channel::Receiver<AudioEvent>,
+        timeout: Duration,
+    ) -> Option<Bytes> {
+        let rx = rx.clone();
+        tokio::task::spawn_blocking(move || {
+            let deadline = Instant::now() + timeout;
+            loop {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                match rx.recv_timeout(remaining) {
+                    Ok(AudioEvent::Chunk(bytes)) => return Some(bytes),
+                    Ok(AudioEvent::Discontinuity) => continue,
+                    Err(_) => return None,
+                }
+            }
+        })
+        .await
+        .ok()
+        .flatten()
+    }
+
     pub(crate) fn create_fake_ffmpeg_script(script_body: &str) -> (tempfile::TempDir, String) {
         use std::fs;
         use std::os::unix::fs::PermissionsExt;
@@ -630,21 +682,48 @@ exit 0
         let processor = FFmpegProcessor::new(Some(fake_ffmpeg_path), 48000, 192, 2, Format::Mp3);
         let (timeline_tx, timeline_rx) =
             watch::channel(snapshot_with("https://example.com/ungated-stream", 0));
-        let (chunk_tx, chunk_rx) = unbounded::<Bytes>();
+        let (chunk_tx, chunk_rx) = unbounded::<AudioEvent>();
         let is_paused = Arc::new(AtomicBool::new(false));
         let listeners = Listeners::new();
 
         processor.start_timeline_streaming_service(timeline_rx, chunk_tx, is_paused, listeners);
 
-        let recv_result =
+        let received = next_audio_chunk(&chunk_rx, Duration::from_millis(300)).await;
+        drop(timeline_tx);
+
+        assert!(
+            received.is_some(),
+            "expected timeline processing to stream audio chunks"
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn given_encoder_start_when_processing_then_discontinuity_precedes_audio() {
+        let (_temp_dir, fake_ffmpeg_path) = create_fake_ffmpeg_script(
+            r#"#!/bin/sh
+printf 'audio'
+exit 0
+"#,
+        );
+
+        let processor = FFmpegProcessor::new(Some(fake_ffmpeg_path), 48000, 192, 2, Format::Mp3);
+        let (timeline_tx, timeline_rx) =
+            watch::channel(snapshot_with("https://example.com/stream-after-pause", 0));
+        let (chunk_tx, chunk_rx) = unbounded::<AudioEvent>();
+        let is_paused = Arc::new(AtomicBool::new(false));
+        let listeners = Listeners::new();
+
+        processor.start_timeline_streaming_service(timeline_rx, chunk_tx, is_paused, listeners);
+
+        let first =
             tokio::task::spawn_blocking(move || chunk_rx.recv_timeout(Duration::from_millis(300)))
                 .await
                 .expect("blocking receiver task should join successfully");
         drop(timeline_tx);
 
         assert!(
-            recv_result.is_ok(),
-            "expected timeline processing to stream audio chunks"
+            matches!(first, Ok(AudioEvent::Discontinuity)),
+            "the first encoder run must announce its start before any audio"
         );
     }
 
@@ -677,7 +756,7 @@ exit 0
         // A playthrough with recorded progress: an elapsed time near zero
         // carries no evidence either way, so the track would be retried.
         let (timeline_tx, timeline_rx) = watch::channel(snapshot_with_elapsed(&track, 0, 30.0));
-        let (chunk_tx, chunk_rx) = unbounded::<Bytes>();
+        let (chunk_tx, chunk_rx) = unbounded::<AudioEvent>();
         let is_paused = Arc::new(AtomicBool::new(false));
         let listeners = Listeners::new();
 
@@ -705,7 +784,7 @@ exit 0
         let processor = FFmpegProcessor::new(Some(fake_ffmpeg_path), 48000, 192, 2, Format::Mp3);
         let (timeline_tx, timeline_rx) =
             watch::channel(snapshot_with("https://example.com/liveset", 0));
-        let (chunk_tx, chunk_rx) = unbounded::<Bytes>();
+        let (chunk_tx, chunk_rx) = unbounded::<AudioEvent>();
         let is_paused = Arc::new(AtomicBool::new(false));
         let listeners = Listeners::new();
 
@@ -736,7 +815,7 @@ exit 0
 
         let processor = FFmpegProcessor::new(Some(fake_ffmpeg_path), 48000, 192, 2, Format::Mp3);
         let (timeline_tx, timeline_rx) = watch::channel(snapshot_with(&track, 0));
-        let (chunk_tx, chunk_rx) = unbounded::<Bytes>();
+        let (chunk_tx, chunk_rx) = unbounded::<AudioEvent>();
         let is_paused = Arc::new(AtomicBool::new(false));
         let listeners = Listeners::new();
 
@@ -790,7 +869,7 @@ exit 0
 
         let processor = FFmpegProcessor::new(Some(fake_ffmpeg_path), 48000, 192, 2, Format::Mp3);
         let (timeline_tx, timeline_rx) = watch::channel(snapshot_with(&track, 0));
-        let (chunk_tx, chunk_rx) = unbounded::<Bytes>();
+        let (chunk_tx, chunk_rx) = unbounded::<AudioEvent>();
         let is_paused = Arc::new(AtomicBool::new(false));
         let listeners = Listeners::new();
 
@@ -843,19 +922,14 @@ while :; do sleep 0.02; done
         let processor = FFmpegProcessor::new(Some(fake_ffmpeg_path), 48000, 192, 2, Format::Mp3);
         let (timeline_tx, timeline_rx) =
             watch::channel(snapshot_with("https://example.com/first", 0));
-        let (chunk_tx, chunk_rx) = unbounded::<Bytes>();
+        let (chunk_tx, chunk_rx) = unbounded::<AudioEvent>();
         let is_paused = Arc::new(AtomicBool::new(false));
         let listeners = Listeners::new();
 
         processor.start_timeline_streaming_service(timeline_rx, chunk_tx, is_paused, listeners);
 
-        let next_chunk = |rx: crossbeam_channel::Receiver<Bytes>| {
-            tokio::task::spawn_blocking(move || rx.recv_timeout(Duration::from_secs(2)).ok())
-        };
-
-        let first = next_chunk(chunk_rx.clone())
+        let first = next_audio_chunk(&chunk_rx, Duration::from_secs(2))
             .await
-            .expect("receiving must not panic")
             .expect("first track must produce audio");
         assert_eq!(&first[..], b"first");
 
@@ -865,10 +939,7 @@ while :; do sleep 0.02; done
 
         let mut received = Vec::new();
         for _ in 0..4 {
-            if let Some(chunk) = next_chunk(chunk_rx.clone())
-                .await
-                .expect("receiving must not panic")
-            {
+            if let Some(chunk) = next_audio_chunk(&chunk_rx, Duration::from_secs(2)).await {
                 received.extend_from_slice(&chunk);
                 if received.windows(6).any(|window| window == b"second") {
                     break;
@@ -916,19 +987,14 @@ while :; do sleep 0.02; done
         let processor = FFmpegProcessor::new(Some(fake_ffmpeg_path), 48000, 192, 2, Format::Mp3);
         let (timeline_tx, timeline_rx) =
             watch::channel(snapshot_with("https://example.com/first", 0));
-        let (chunk_tx, chunk_rx) = unbounded::<Bytes>();
+        let (chunk_tx, chunk_rx) = unbounded::<AudioEvent>();
         let is_paused = Arc::new(AtomicBool::new(false));
         let listeners = Listeners::new();
 
         processor.start_timeline_streaming_service(timeline_rx, chunk_tx, is_paused, listeners);
 
-        let next_chunk = |rx: crossbeam_channel::Receiver<Bytes>| {
-            tokio::task::spawn_blocking(move || rx.recv_timeout(Duration::from_secs(5)).ok())
-        };
-
-        let first = next_chunk(chunk_rx.clone())
+        let first = next_audio_chunk(&chunk_rx, Duration::from_secs(5))
             .await
-            .expect("receiving must not panic")
             .expect("first track must produce audio");
         assert_eq!(&first[..], b"first");
 
@@ -938,10 +1004,7 @@ while :; do sleep 0.02; done
 
         let mut received = Vec::new();
         for _ in 0..8 {
-            if let Some(chunk) = next_chunk(chunk_rx.clone())
-                .await
-                .expect("receiving must not panic")
-            {
+            if let Some(chunk) = next_audio_chunk(&chunk_rx, Duration::from_secs(5)).await {
                 received.extend_from_slice(&chunk);
                 if received.windows(6).any(|window| window == b"second") {
                     break;
@@ -977,7 +1040,7 @@ exit 1
         let processor = FFmpegProcessor::new(Some(fake_ffmpeg_path), 48000, 192, 2, Format::Mp3);
         let (timeline_tx, timeline_rx) =
             watch::channel(snapshot_with("https://example.com/failing-stream", 0));
-        let (chunk_tx, chunk_rx) = unbounded::<Bytes>();
+        let (chunk_tx, chunk_rx) = unbounded::<AudioEvent>();
         let is_paused = Arc::new(AtomicBool::new(false));
         let listeners = Listeners::new();
 
@@ -995,14 +1058,11 @@ exit 1
             .send(snapshot_with("https://example.com/ok-stream", 2))
             .expect("second generation change should be delivered");
 
-        let recv_result =
-            tokio::task::spawn_blocking(move || chunk_rx.recv_timeout(Duration::from_millis(350)))
-                .await
-                .expect("blocking receiver task should join successfully");
+        let received = next_audio_chunk(&chunk_rx, Duration::from_millis(350)).await;
         drop(timeline_tx);
 
         assert!(
-            recv_result.is_ok(),
+            received.is_some(),
             "expected generation change to reset failure backoff so next track starts quickly"
         );
     }
@@ -1012,7 +1072,7 @@ exit 1
         let processor = FFmpegProcessor::new(None, 48000, 192, 2, Format::Mp3);
         let (timeline_tx, timeline_rx) =
             watch::channel(snapshot_with("https://example.com/stream", 0));
-        let (chunk_tx, _chunk_rx) = unbounded::<Bytes>();
+        let (chunk_tx, _chunk_rx) = unbounded::<AudioEvent>();
         let is_paused = Arc::new(AtomicBool::new(false));
         let listeners = Listeners::new();
 
@@ -1133,7 +1193,7 @@ exit 0
         let processor = FFmpegProcessor::new(Some(fake_ffmpeg_path), 48000, 192, 2, Format::Mp3);
         let (timeline_tx, timeline_rx) =
             watch::channel(snapshot_with("https://example.com/active-stream", 0));
-        let (chunk_tx, chunk_rx) = unbounded::<Bytes>();
+        let (chunk_tx, chunk_rx) = unbounded::<AudioEvent>();
         let is_paused = Arc::new(AtomicBool::new(false));
         let listeners = Listeners::new();
         let _listener = listeners.acquire(); // Listeners present
@@ -1149,7 +1209,10 @@ exit 0
         // can poll the streaming task between attempts.
         let recv_result = loop {
             match chunk_rx.try_recv() {
-                Ok(chunk) => break Ok(chunk),
+                Ok(AudioEvent::Chunk(chunk)) => break Ok(chunk),
+                Ok(AudioEvent::Discontinuity) => {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
                 Err(crossbeam_channel::TryRecvError::Empty) => {
                     tokio::time::sleep(Duration::from_millis(10)).await;
                 }
@@ -1183,7 +1246,7 @@ exit 0
         let processor = FFmpegProcessor::new(Some(fake_ffmpeg_path), 48000, 192, 2, Format::Mp3);
         let (timeline_tx, timeline_rx) =
             watch::channel(snapshot_with("https://example.com/idle-grace-stream", 0));
-        let (chunk_tx, _chunk_rx) = unbounded::<Bytes>();
+        let (chunk_tx, _chunk_rx) = unbounded::<AudioEvent>();
         let is_paused = Arc::new(AtomicBool::new(false));
         let listeners = Listeners::new(); // No listeners
 

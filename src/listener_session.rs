@@ -195,6 +195,34 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn given_discontinuity_when_listener_connects_then_audio_before_it_is_not_replayed() {
+        let buffer = buffered(&[b"before-pause-1", b"before-pause-2"]);
+        buffer.write().expect("buffer lock").mark_discontinuity();
+        let listeners = Listeners::new();
+        let mut session = ListenerSession::new(
+            buffer.clone(),
+            &listeners,
+            timeline(),
+            None,
+            LISTENER_IDLE_TIMEOUT,
+        )
+        .expect("session should start");
+
+        buffer
+            .write()
+            .expect("buffer lock")
+            .push(Bytes::from_static(b"live"));
+
+        let blocks = session.next_blocks().await.expect("live block");
+
+        assert_eq!(
+            blocks,
+            vec![Bytes::from_static(b"live")],
+            "a listener that joins after a pause must not hear the buffered pre-pause audio"
+        );
+    }
+
+    #[tokio::test]
     async fn given_no_audio_when_timeout_elapses_then_session_ends() {
         let buffer = buffered(&[]);
         let listeners = Listeners::new();
