@@ -73,13 +73,8 @@ impl Format {
         }
     }
 
-    /// Whether in-band ICY metadata is meaningful for this format.
-    pub(crate) fn supports_icy(self) -> bool {
-        matches!(self, Self::Mp3 | Self::Aac)
-    }
-
-    /// Whether track metadata travels as container comment tags (`-metadata`)
-    /// rather than as ICY blocks.
+    /// Whether track metadata is also written as container comment tags
+    /// (`-metadata`) for clients that read native Ogg tags.
     pub(crate) fn wants_container_tags(self) -> bool {
         matches!(self, Self::Opus | Self::Ogg)
     }
@@ -169,21 +164,10 @@ mod tests {
     }
 
     #[test]
-    fn given_each_format_when_asking_icy_support_then_matches_metadata_carrier() {
-        assert!(Format::Mp3.supports_icy());
-        assert!(Format::Aac.supports_icy());
-        assert!(!Format::Opus.supports_icy());
-        assert!(!Format::Ogg.supports_icy());
-    }
-
-    #[test]
-    fn given_each_format_when_asking_container_tags_then_complements_icy() {
-        for format in [Format::Mp3, Format::Aac, Format::Opus, Format::Ogg] {
-            assert_ne!(
-                format.supports_icy(),
-                format.wants_container_tags(),
-                "{format} must carry metadata exactly one way"
-            );
-        }
+    fn given_each_format_when_asking_container_tags_then_only_ogg_formats_want_them() {
+        assert!(!Format::Mp3.wants_container_tags());
+        assert!(!Format::Aac.wants_container_tags());
+        assert!(Format::Opus.wants_container_tags());
+        assert!(Format::Ogg.wants_container_tags());
     }
 }

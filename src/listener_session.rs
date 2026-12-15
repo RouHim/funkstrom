@@ -65,7 +65,7 @@ impl ListenerSession {
     /// because the buffer became unreadable or the listener stalled.
     pub(crate) async fn next_blocks(&mut self) -> Option<Vec<Bytes>> {
         if let Some(prologue) = self.pending_prologue.take() {
-            return Some(vec![prologue]);
+            return Some(self.frame(prologue));
         }
 
         loop {
@@ -79,13 +79,7 @@ impl ListenerSession {
 
             if let Some(chunk) = chunk {
                 self.last_data_at = Instant::now();
-                return Some(match self.icy.as_mut() {
-                    Some(writer) => {
-                        let metadata = self.timeline_rx.borrow().current_metadata.to_icy_metadata();
-                        writer.push(chunk, &metadata)
-                    }
-                    None => vec![chunk],
-                });
+                return Some(self.frame(chunk));
             }
 
             if self.last_data_at.elapsed() > self.timeout {
@@ -94,6 +88,18 @@ impl ListenerSession {
             }
 
             tokio::time::sleep(POLL_INTERVAL).await;
+        }
+    }
+
+    /// Applies ICY framing to a body chunk. The Ogg prologue is body bytes too,
+    /// so it must pass through the writer and advance the metadata interval.
+    fn frame(&mut self, chunk: Bytes) -> Vec<Bytes> {
+        match self.icy.as_mut() {
+            Some(writer) => {
+                let metadata = self.timeline_rx.borrow().current_metadata.to_icy_metadata();
+                writer.push(chunk, &metadata)
+            }
+            None => vec![chunk],
         }
     }
 }
@@ -192,6 +198,38 @@ mod tests {
 
         assert_eq!(prologue, vec![Bytes::from_static(b"header")]);
         assert_eq!(audio, vec![Bytes::from_static(b"audio")]);
+    }
+
+    #[tokio::test]
+    async fn given_prologue_and_icy_when_pulling_then_prologue_counts_toward_metaint() {
+        let mut buffer = FanoutBuffer::new(100, 1_000_000);
+        buffer.push(Bytes::from_static(b"header-and-audio"));
+        buffer.install_prologue(Bytes::from_static(b"header"), 0, 0);
+        for _ in 0..BURST_CHUNKS + 5 {
+            buffer.push(Bytes::from_static(b"audio"));
+        }
+
+        let listeners = Listeners::new();
+        let mut session = ListenerSession::new(
+            buffer.shared(),
+            &listeners,
+            timeline(),
+            Some(IcyWriter::new(10, None)),
+            LISTENER_IDLE_TIMEOUT,
+        )
+        .expect("session should start");
+
+        let prologue = session.next_blocks().await.expect("prologue block");
+        assert_eq!(prologue, vec![Bytes::from_static(b"header")]);
+
+        let blocks = session.next_blocks().await.expect("audio block");
+        assert_eq!(blocks.len(), 3, "audio before the boundary, metadata, rest");
+        assert_eq!(blocks[0], Bytes::from_static(b"audi"));
+        assert!(
+            blocks[1].len() > 1 && blocks[1][0] > 0,
+            "the prologue's 6 bytes plus 4 audio bytes must hit metaint=10"
+        );
+        assert_eq!(blocks[2], Bytes::from_static(b"o"));
     }
 
     #[tokio::test]

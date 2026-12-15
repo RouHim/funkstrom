@@ -273,6 +273,8 @@ The audio codec used for encoding the stream.
   - **opus**: Best quality at low bitrates, modern browsers only
   - **ogg**: Open format, good quality, limited player support
 
+All formats honor ICY metadata (`Icy-MetaData: 1`) when a client requests it, including Opus and Ogg streams.
+
 #### `sample_rate`
 
 The audio sample rate in Hertz. Higher sample rate = better frequency response.
