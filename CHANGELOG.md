@@ -1,3 +1,9 @@
+## [1.8.5](https://github.com/RouHim/funkstrom/compare/1.8.4...1.8.5) (2026-12-15)
+
+### Bug Fixes
+
+* **stream:** serve ICY metadata for Opus and Ogg ([0390b84](https://github.com/RouHim/funkstrom/commit/0390b8405207fa8bf1c09d8a09ea93f4b2493319))
+
 ## [1.8.4](https://github.com/RouHim/funkstrom/compare/1.8.3...1.8.4) (2026-12-14)
 
 ### Bug Fixes
