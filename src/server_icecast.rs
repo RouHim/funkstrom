@@ -325,23 +325,15 @@ impl IcecastServer {
             log::warn!("Client attempted to seek on live stream, ignoring Range header");
         }
 
-        // Detect ICY metadata support
-        let icy_metadata_requested = headers
+        // ICY metadata is transport framing, independent of the audio codec.
+        // Every format honors it when the client negotiates it; Ogg streams
+        // keep their container tags as before.
+        let do_icy_metadata = headers
             .get("Icy-MetaData")
             .or_else(|| headers.get("icy-metadata"))
             .and_then(|v| v.to_str().ok())
             .map(|v| v.trim() == "1")
             .unwrap_or(false);
-
-        let icy_metadata_supported = endpoint.format.supports_icy();
-        let do_icy_metadata = icy_metadata_requested && icy_metadata_supported;
-
-        if icy_metadata_requested && !icy_metadata_supported {
-            log::debug!(
-                "Client requested ICY metadata but format '{}' does not support it",
-                endpoint.format
-            );
-        }
 
         // A listener that stops reading must not be able to grow the server: the
         // queue is bounded, so a stalled socket applies backpressure instead of
