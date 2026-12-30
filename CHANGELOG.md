@@ -1,3 +1,5 @@
+## [1.8.12](https://github.com/RouHim/funkstrom/compare/1.8.11...1.8.12) (2026-12-30)
+
 ## [1.8.11](https://github.com/RouHim/funkstrom/compare/1.8.10...1.8.11) (2026-12-28)
 
 ## [1.8.10](https://github.com/RouHim/funkstrom/compare/1.8.9...1.8.10) (2026-12-27)
