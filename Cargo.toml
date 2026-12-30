@@ -10,7 +10,7 @@ keywords = ["radio", "icecast", "streaming", "audio"]
 categories = ["multimedia::audio", "network-programming"]
 
 [target.'cfg(target_env = "musl")'.dependencies]
-mimalloc = "0.1.52"
+mimalloc = "3.0.0"
 
 [dependencies]
 warp = { version = "0.4", features = ["server"] }
